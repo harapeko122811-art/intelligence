@@ -45,7 +45,7 @@ CATEGORIES: dict[str, tuple[str, str, list[str]]] = {
         "foundry", "lithography", "露光", "wafer", "ウエハー", "gpu", "データセンター", "data center"]),
     "energy": ("エネルギー安全保障", "economic", [
         "エネルギー", "energy", "lng", "液化天然ガス", "原油", "crude", "oil", "天然ガス", "natural gas",
-        "原発", "原子力", "nuclear power", "電力", "electricity", "opec", "ホルムズ", "hormuz", "サハリン",
+        "原発", "原子力発電", "原子力規制", "nuclear power", "電力", "electricity", "opec", "ホルムズ", "hormuz", "サハリン",
         "sakhalin", "石油", "petroleum", "ガソリン", "電気・ガス料金", "pipeline", "パイプライン", "水素", "hydrogen"]),
     "critical_minerals": ("重要鉱物・レアアース", "economic", [
         "レアアース", "rare earth", "希土類", "重要鉱物", "critical mineral", "lithium", "リチウム", "gallium",

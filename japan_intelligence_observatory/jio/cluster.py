@@ -22,6 +22,8 @@ times online""".split())
 JA_STOP = set("日本 政府 発表 会見 記者 報道 関係 問題 今回 方針 ニュース 速報 動画 写真 発言 対応 について 時事 ドットコム エキスパートトピ 日掲載 掲載 ヤフー".split())
 
 GENERIC_ENTS = {"JP", "CN", "US", "MISSILE", "NUCLEAR", "TARIFF", "SANCTION", "UN", "CYBER"}
+HIGHLY_SPECIFIC = {"NVIDIA", "TSMC", "RAPIDUS", "SENKAKU", "SCS", "ELECTION_TW", "CARRIER", "LAI", "KIM", "ZELENSKY",
+                   "RAREEARTH", "LNG"}
 # 言語間結合の決め手にしない（多数の無関係な記事に出現する）エンティティ
 CROSS_LINGUAL_WEAK = GENERIC_ENTS | {"TAKAICHI", "TRUMP", "XI", "PUTIN", "EU", "NATO", "KR", "RU", "G7", "ASEAN"}
 
@@ -76,8 +78,8 @@ def _ts(a: dict) -> float:
         return 0.0
 
 
-def cluster_articles(arts: list[dict], window_hours: float = 72, threshold: float = 0.35,
-                     merge_threshold: float = 0.33) -> list[list[int]]:
+def cluster_articles(arts: list[dict], window_hours: float = 72, threshold: float = 0.45,
+                     merge_threshold: float = 0.45) -> list[list[int]]:
     """arts: id, title, lang, entities, categories, published_at, publisher を持つ dict。戻り値は index のリスト群。"""
     feats = []
     for a in arts:
@@ -102,13 +104,16 @@ def cluster_articles(arts: list[dict], window_hours: float = 72, threshold: floa
         for c in clusters:
             if abs(t - c["t"]) > window_hours * 3600:
                 continue
-            sim = _cos(vecs[i], c["centroid"])
+            # 重心との類似度と、個々の構成記事との最大類似度（やや割引）の大きい方
+            sim = max(_cos(vecs[i], c["centroid"]),
+                      0.95 * max(_cos(vecs[i], vecs[j]) for j in c["members"]))
             if a.get("lang") not in c["langs"]:
                 # 言語間結合: 固有エンティティ一致＋分類一致が条件
                 specific = (ents_i & set(c["ents"])) - CROSS_LINGUAL_WEAK
                 cat_overlap = cats_i & set(c["cats"])
                 ent_j = len(ents_i & set(c["ents"])) / max(1, len(ents_i | set(c["ents"])))
-                if specific and cat_overlap and ent_j >= 0.5 and abs(t - c["t"]) <= 48 * 3600:
+                strong = len(specific) >= 2 or bool(specific & HIGHLY_SPECIFIC)
+                if strong and cat_overlap and ent_j >= 0.5 and abs(t - c["t"]) <= 48 * 3600:
                     sim = max(sim, 0.5)
                 else:
                     sim = 0.0
@@ -203,7 +208,7 @@ def consensus(members: list[dict]) -> dict:
         by_pub[a.get("publisher") or a["source_name"]].append(_clean_title(a["title"]))
     pubs = list(by_pub)
     origins = independent_origins(members)
-    res: dict = {"n_publishers": len(pubs), "n_independent": len(origins), "publishers": pubs}
+    res: dict = {"n_publishers": len(pubs), "n_independent": min(len(origins), len(pubs)), "publishers": pubs}
     if len(pubs) < 2:
         res.update({"agree": [], "differ": [], "numbers": {}, "note": "単一の発行元のみ（比較不可）",
                     "perspectives": sorted({a.get("perspective", "OTHER") for a in members})})

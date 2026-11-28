@@ -17,6 +17,12 @@ FIXTURE = [
     ("https://t.example/5", "中国がレアアース輸出規制を強化", "D", "JP", "ja"),
     ("https://t.example/6", "プロ野球の結果", "E", "JP", "ja"),
 ]
+# IDF（語の希少性）が実運用に近くなるよう、無関係な分野の記事を追加する
+FILLER = [
+    "北朝鮮が短距離弾道ミサイルを発射", "ウクライナ東部で激しい戦闘続く", "日米首脳が電話会談 同盟強化を確認",
+    "半導体工場の建設に補助金 経産省", "LNG価格が上昇 電力各社に影響", "フィリピンと中国の船が南シナ海で接近",
+    "サイバー攻撃で病院システム停止", "防衛装備移転の要件を見直し",
+]
 
 
 def test_pipeline_and_report(tmp_path):
@@ -27,10 +33,15 @@ def test_pipeline_and_report(tmp_path):
             conn.execute("""INSERT INTO articles (url,title,lang,source_id,source_name,publisher,tier,perspective,
                             published_at,fetched_at,via) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                          (u, t, lang, "kantei", "テスト", f"pub{i}", tier, persp, ts, ts, "direct"))
+        for j, t in enumerate(FILLER):
+            ts = (NOW - timedelta(hours=10 + j)).isoformat(timespec="seconds")
+            conn.execute("""INSERT INTO articles (url,title,lang,source_id,source_name,publisher,tier,perspective,
+                            published_at,fetched_at,via) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                         (f"https://t.example/f{j}", t, "ja", "kantei", "テスト", f"f{j}", "D", "JP", ts, ts, "direct"))
         conn.execute("INSERT INTO fetch_runs (started_at, finished_at, status) VALUES (?,?, 'done')",
                      (NOW.isoformat(), NOW.isoformat()))
     r = run_analysis(p, log=lambda *_: None)
-    assert r["analyzed"] == 6 and r["relevant"] == 5
+    assert r["analyzed"] == 6 + len(FILLER) and r["relevant"] == 5 + len(FILLER)
     with db.session(p) as conn:
         rows = {x["url"]: db.row_to_dict(x) for x in conn.execute("SELECT * FROM articles")}
     assert rows["https://t.example/6"]["relevant"] == 0

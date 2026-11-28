@@ -225,6 +225,8 @@ with tabs[2]:
                 d = det.get(key)
                 if d:
                     st.markdown(f"- **{lab}**: {d['score']} 点 — {'; '.join(d['why']) or '該当なし'}")
+            if ev.get("cred_note"):
+                st.markdown(f"- **事象としての確からしさ**: {CREDIBILITY_LABELS[ev['best_cred']]} — {ev['cred_note']}")
             cd = ev["lead"].get("credibility_detail") or {}
             st.markdown(f"- **内容の確からしさ**: {CREDIBILITY_LABELS[ev['lead']['credibility']]} — {'; '.join(cd.get('reasons', []))}")
 
@@ -321,8 +323,8 @@ with tabs[5]:
     st.markdown('<div class="pred note">以下は<b>予測</b>であり確認済み事実ではありません。シナリオの枠組みは分析テンプレート、'
                 '「兆候の観測」は直近7日間の収集データ中の関連報道件数（発生確率ではありません）。</div>', unsafe_allow_html=True)
     arts7, cl7 = load(7)[0], load(7)[1]
-    for s in build_scenarios(arts7, cl7, days=7):
-        with st.expander(f"{s['title']} — 関連 {s['n_articles']} 件／最大重要度 {s['max_importance']}", expanded=False):
+    for si, s in enumerate(build_scenarios(arts7, cl7, days=7)):
+        with st.expander(f"{s['title']} — 関連 {s['n_articles']} 件／最大重要度 {s['max_importance']}", expanded=si == 0):
             if s["evidence"]:
                 st.markdown("**根拠となる事象（事実）**")
                 for e in s["evidence"]:

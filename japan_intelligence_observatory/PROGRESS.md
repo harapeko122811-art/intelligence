@@ -9,7 +9,9 @@
 - [x] STEP4 分析: 分類18分野, 重要度5段階（4基準）, 情報源信頼性(A-E)と内容確からしさ(1-6)の分離, クラスタリング＋一致/相違抽出, 日本への影響, シナリオ
 - [x] STEP5 ダッシュボード（`app.py`, 8タブ）
 - [x] STEP6 日次レポート（`reports/daily_report_YYYYMMDD.md`）
-- [x] STEP7 テスト（`pytest`、`docs/TEST_RESULTS.md`）
+- [x] STEP7 テスト（pytest 25件、実データ検証22項目、`docs/TEST_RESULTS.md`）
+- [x] STEP8 改善（不具合10件修正）
+- [x] 最終報告 `FINAL_REPORT.md`
 
 ## 再開手順
 ```

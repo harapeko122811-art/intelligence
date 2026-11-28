@@ -19,7 +19,7 @@ def run_analysis(db_path=None, window_days: int = 30, log=print) -> dict:
     since = _iso(now - timedelta(days=window_days))
     with db.session(db_path) as conn:
         rows = [dict(r) for r in conn.execute(
-            "SELECT * FROM articles WHERE COALESCE(published_at, fetched_at) >= ? AND length(title) >= 6", (since,))]
+            "SELECT * FROM articles WHERE COALESCE(published_at, fetched_at) >= ?", (since,))]
         # 1) 分類・エンティティ
         for a in rows:
             cats, domains, ev = classify(a)
@@ -32,6 +32,8 @@ def run_analysis(db_path=None, window_days: int = 30, log=print) -> dict:
             a["relevant"] = 1 if cats else 0
             if a["source_id"] == "fmprc_presser":  # 会見全体の見出し。質疑応答単位の派生記事で分析する
                 a["relevant"] = 0
+            if len(a["title"].strip()) < 6:  # 「資料１」「入場無料」等、見出しとして意味をなさない断片
+                a["relevant"] = 0
         rel = [a for a in rows if a["relevant"]]
         log(f"  分析対象 {len(rows)} 件 / 調査分野に該当 {len(rel)} 件")
 
@@ -42,7 +44,8 @@ def run_analysis(db_path=None, window_days: int = 30, log=print) -> dict:
         cluster_rows = []
         for cid, idxs in enumerate(groups, 1):
             members = [rel[i] for i in idxs]
-            n_ind = len(independent_origins(members))  # 転載を除いた独立情報源数
+            n_pub = len({m.get("publisher") or m["source_name"] for m in members})
+            n_ind = min(len(independent_origins(members)), n_pub)  # 転載を除いた独立情報源数
             has_primary = any(m["tier"] in ("A", "B") for m in members)
             for m in members:
                 m["cluster_id"] = cid

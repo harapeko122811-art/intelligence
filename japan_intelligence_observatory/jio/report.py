@@ -36,7 +36,7 @@ def _event_block(i: int, ev: dict) -> list[str]:
     L = [f"### {i}. {_md(lead['title'])[:120]}",
          "",
          f"- **重要度**: {STARS[c['importance']]}（{c['importance']}/5） / **分野**: {cats}",
-         f"- **情報の確からしさ（最良値）**: {CREDIBILITY_LABELS[ev['best_cred']]}",
+         f"- **情報の確からしさ**: {CREDIBILITY_LABELS[ev['best_cred']]}" + (f"（{ev['cred_note']}）" if ev.get("cred_note") else ""),
          f"- **独立情報源数**: {cons.get('n_independent', c['n_sources'])}（掲載媒体 {cons.get('n_publishers', 1)}） / "
          f"**立場**: {'、'.join(_persp(p) for p in cons.get('perspectives', []))}",
          f"- **期間**: {to_jst(c.get('first_seen'))} 〜 {to_jst(c.get('last_seen'))}（JST）"]

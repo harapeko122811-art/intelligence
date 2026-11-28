@@ -202,6 +202,12 @@ PUBLISHER_TIERS: dict[str, tuple[str, str]] = {
     "chinadaily.com.cn": ("D", "CN"), "cgtn.com": ("D", "CN"), "people.com.cn": ("D", "CN"),
     "tass.com": ("D", "RU"), "tass.ru": ("D", "RU"), "rt.com": ("E", "RU"),
     "ukrinform.jp": ("D", "OTHER"), "ukrinform.net": ("D", "OTHER"), "kyivindependent.com": ("D", "OTHER"),
+    "okinawatimes.co.jp": ("D", "JP"), "ryukyushimpo.jp": ("D", "JP"), "hokkaido-np.co.jp": ("D", "JP"),
+    "chunichi.co.jp": ("D", "JP"), "nishinippon.co.jp": ("D", "JP"), "kahoku.news": ("D", "JP"),
+    "sanyonews.jp": ("D", "JP"), "at-s.com": ("D", "JP"), "shimotsuke.co.jp": ("D", "JP"),
+    "kobe-np.co.jp": ("D", "JP"), "nippon.com": ("D", "JP"), "afpbb.com": ("D", "INTL"),
+    "newsweekjapan.jp": ("D", "US"), "forbesjapan.com": ("D", "US"), "nikkei.co.jp": ("D", "JP"),
+    "jbpress.ismedia.jp": ("E", "JP"), "president.jp": ("E", "JP"), "bunshun.jp": ("E", "JP"),
     "yahoo.co.jp": ("E", "JP"),  # 転載。転載元が分かれば別途
 }
 

@@ -118,6 +118,9 @@ def http_get(url: str) -> requests.Response:
         try:
             r = requests.get(url, timeout=TIMEOUT, headers={
                 "User-Agent": USER_AGENT, "Accept-Language": "ja,en;q=0.8"})
+            if r.status_code == 429 and attempt == 0:  # 混雑時は間隔を空けて1回だけ再試行
+                time.sleep(10)
+                continue
             return r
         except requests.RequestException as e:  # ネットワークエラーは1回だけ再試行
             last = e

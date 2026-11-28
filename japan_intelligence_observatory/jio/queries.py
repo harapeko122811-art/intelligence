@@ -42,8 +42,16 @@ def ranked_events(articles: list[dict], clusters: dict[int, dict], limit: int = 
         if not c:
             continue
         members.sort(key=lambda m: (-m["importance"], TIER_ORDER.get(m["tier"], 4), 0 if m["lang"] == "ja" else 1))
+        best = min(m["credibility"] for m in members)
+        hedged = sum(1 for m in members if (m.get("credibility_detail") or {}).get("hedges"))
+        note = ""
+        if members and hedged / len(members) >= 0.4 and best < 4:
+            # 多数が推測・伝聞表現で報じている場合、「報じられたこと」は確かでも内容は未確認として扱う
+            note = (f"{len(members)}件中{hedged}件が推測・伝聞表現（〜か、関係者によると等）。"
+                    "報道・発表があったこと自体は確実だが、内容は未確認")
+            best = 4
         evs.append({"cluster": c, "members": members, "score": cluster_score(c, members),
-                    "lead": members[0], "best_cred": min(m["credibility"] for m in members)})
+                    "lead": members[0], "best_cred": best, "cred_note": note})
     evs.sort(key=lambda e: -e["score"])
     return evs[:limit]
 
