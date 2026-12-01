@@ -434,4 +434,7 @@ def main(argv: list[str] | None = None) -> int:
     except (FileNotFoundError, UnicodeDecodeError, ValueError) as e:
         print(f"エラー: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
+    except BrokenPipeError:  # e.g. output piped into `head`
+        sys.stderr.close()
+        return 0
     return 0
