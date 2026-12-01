@@ -1,0 +1,2 @@
+cryptography>=44.0  # X25519, Ed25519, HKDF, ChaCha20-Poly1305, AES-GCM, Argon2id
+pytest>=8.0         # tests only
