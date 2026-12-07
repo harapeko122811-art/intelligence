@@ -131,6 +131,83 @@ def verify_against_game(base_stats: dict, sp: dict, nature: str | None, observed
     return out
 
 
+def _nature_class(nature: str | None) -> tuple[str | None, str | None]:
+    plus, minus = NATURES.get((nature or "").lower(), (None, None))
+    return (None, None) if plus == minus else (plus, minus)
+
+
+def _class_rep(cls: tuple[str | None, str | None], prefer: str | None = None) -> str:
+    """One nature id for a (raised, lowered) pair; neutral natures all behave alike."""
+    if prefer and _nature_class(prefer) == cls:
+        return prefer.lower()
+    if cls == (None, None):
+        return "serious"
+    return next(n for n, pm in NATURES.items() if pm == cls)
+
+
+def infer_nature_sp(base_stats: dict, observed: dict | None = None, up: str | None = None,
+                    down: str | None = None, neutral: bool = False, nature: str | None = None,
+                    sp: dict | None = None) -> dict:
+    """Work out the nature (and SP) of a Pokémon from a summary screen.
+
+    Inputs are what was read off the screen, any of which may be missing:
+    ``up``/``down`` - the stats marked as raised / lowered (``neutral`` = no marks at all);
+    ``nature`` - a nature id from the nature name shown; ``observed`` - the six stat values;
+    ``sp`` - the SP numbers. The marks are the claim, the name the fallback; the stat values
+    are used to check the claim or, when there is none, to decide it. Natures with the same
+    effect on stats count as one (all neutral natures are equal).
+
+    Returns nature (id or None), source ("marks" | "name" | "stats" | None), verified
+    (True/False when all six stats were given, else None), name_conflict, stats_natures
+    (natures that reproduce the stats), sp (the spread to use), sp_from_stats,
+    sp_mismatch (stats where the SP read disagrees with the stat value) and sp_ambiguous
+    (stats where several SP values give the same stat and no SP was read).
+    """
+    marks = (up, down) if up and down and up != down else (None, None) if neutral else None
+    named = _nature_class(nature) if nature and nature.lower() in NATURES else None
+    out = {"nature": None, "source": None, "verified": None, "name_conflict": bool(marks and named and marks != named),
+           "stats_natures": [], "sp": dict(sp) if sp else None, "sp_from_stats": False,
+           "sp_mismatch": [], "sp_ambiguous": []}
+    claim, out["source"] = (marks, "marks") if marks else (named, "name") if named else (None, None)
+
+    fits = {}
+    if observed and all(isinstance(observed.get(k), int) for k in STAT_KEYS):
+        classes = []
+        for n in NATURES:
+            c = _nature_class(n)
+            if c not in classes:
+                classes.append(c)
+        for c in classes:
+            rep = _class_rep(c)
+            spread, ok, mism, amb = {}, True, [], []
+            for k in STAT_KEYS:
+                opts = infer_sp(k, base_stats[k], observed[k], rep)
+                if not opts:
+                    ok = False
+                    break
+                if sp and sp.get(k) in opts:
+                    spread[k] = sp[k]
+                else:
+                    spread[k] = opts[0]
+                    if sp and sp.get(k) is not None:
+                        mism.append(k)
+                    elif len(opts) > 1:
+                        amb.append(k)
+            if ok and sum(spread.values()) <= SP_TOTAL_MAX:
+                fits[c] = (spread, mism, amb)
+        out["stats_natures"] = [_class_rep(c) for c in fits]
+        if claim is None and len(fits) == 1:
+            claim, out["source"] = next(iter(fits)), "stats"
+        out["verified"] = claim in fits if claim is not None else False
+        if claim in fits:
+            spread, mism, amb = fits[claim]
+            out["sp_from_stats"] = not sp or bool(mism)
+            out["sp"], out["sp_mismatch"], out["sp_ambiguous"] = spread, mism, amb
+    if claim is not None:
+        out["nature"] = _class_rep(claim, nature)
+    return out
+
+
 def speed_tiers(base_speed: int) -> dict[str, int]:
     """Common speed benchmarks for a base speed at Lv50."""
     return {

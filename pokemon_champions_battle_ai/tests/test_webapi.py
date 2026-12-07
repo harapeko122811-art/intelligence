@@ -90,3 +90,11 @@ def test_lookup_and_meta(meta):
     assert call("counters", "garchomp")
     r = call("set_regulation", meta["regulation"]["id"])
     assert "garchomp" in r["legal"]
+
+
+def test_infer_stats_from_summary_screen(meta):
+    # values read off a real Volcarona summary screen (H192 A72 B128 C157 D125 S120, 能力補正 ずぶとい)
+    seen = {"hp": 192, "atk": 72, "def": 128, "spa": 157, "spd": 125, "spe": 120}
+    r = call("infer_stats", "volcarona", seen, "def", "atk")
+    assert r["nature"] == "bold" and r["verified"] is True
+    assert r["sp"] == {"hp": 32, "atk": 0, "def": 32, "spa": 2, "spd": 0, "spe": 0}

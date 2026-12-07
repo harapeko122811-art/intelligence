@@ -20,7 +20,7 @@ from .battle_predictor import Predictor
 from .battle_state_manager import BattleState
 from .data_manager import connect, source_freshness
 from .models import BattleMon, Field, PokemonSet, SideState
-from .stat_calculator import NATURES, calc_stats, speed_tiers, validate_sp
+from .stat_calculator import NATURES, calc_stats, infer_nature_sp, speed_tiers, validate_sp
 
 _S: dict = {}
 
@@ -207,6 +207,12 @@ def search_items(q: str = "", cat: Optional[str] = None) -> list:
 
 def search_abilities(q: str = "", changed: bool = False) -> list:
     return pdb.search_abilities(_gd(), q, changed)[:300]
+
+
+def infer_stats(species: str, observed: Optional[dict] = None, up: Optional[str] = None, down: Optional[str] = None,
+                neutral: bool = False, nature: Optional[str] = None, sp: Optional[dict] = None) -> dict:
+    """Nature / SP from a summary screenshot (see stat_calculator.infer_nature_sp)."""
+    return infer_nature_sp(_gd().species[species].base_stats, observed, up, down, neutral, nature, sp)
 
 
 def stats(set_d: dict, mega: bool = False) -> dict:

@@ -879,32 +879,60 @@ const unk = (v) => (v == null || v === "" || v === "null" ? null : v);
 
 // 構築: party / box / summary screens -> up to 6 sets
 async function readTeamShot(file) {
-  const out = await readImage(file, `これは「Pokémon Champions」(ポケモンのシングルバトル) のスクリーンショットです（パーティ・ボックス・ポケモンの詳細などの画面）。画面に実際に表示されている自分のポケモンの情報だけを読み取り、次のJSONだけを返してください（説明文なし）。
+  const out = await readImage(file, `これは「Pokémon Champions」(ポケモンのシングルバトル) のスクリーンショットです（パーティ・ボックス・ポケモンの詳細（個別設定）などの画面）。画面に実際に表示されている自分のポケモンの情報だけを読み取り、次のJSONだけを返してください（説明文なし）。
 表示されていない・読めない項目は null にしてください。推測で埋めないでください。名前は画面の表記（日本語）のまま書いてください。
-{"mons":[{"species":"ポケモン名","item":"持ち物","ability":"特性","nature":"性格","moves":["技名"],"sp":{"hp":数値,"atk":数値,"def":数値,"spa":数値,"spd":数値,"spe":数値},"level":数値}]}
-mons は画面の並び順で最大6体。sp は能力ポイント（各0〜32）が表示されている場合だけ、表示されていなければ null。`);
+{"mons":[{"species":"ポケモン名","item":"持ち物","ability":"特性","nature":"性格名（「能力補正」などの欄に出ている名前）","nature_up":"上昇補正の矢印が付いた能力のキー","nature_down":"下降補正の矢印が付いた能力のキー","marks_visible":true,"moves":["技名"],"stats":{"hp":実数値,"atk":実数値,"def":実数値,"spa":実数値,"spd":実数値,"spe":実数値},"sp":{"hp":数値,"atk":数値,"def":数値,"spa":数値,"spd":数値,"spe":数値}}]}
+能力のキー: hp=HP, atk=こうげき, def=ぼうぎょ, spa=とくこう, spd=とくぼう, spe=すばやさ。
+詳細画面の能力一覧は、各行が「能力名・補正の矢印（あれば）・実数値・バー・能力ポイント」の順です。実数値を stats に、行の右端の数字（能力ポイント、0〜32）を sp に入れてください。
+補正の矢印: 赤・ピンクの上向きの矢印が付いた能力が nature_up、青の下向きの矢印が付いた能力が nature_down です。
+能力一覧が表示されていて矢印が1つも無ければ marks_visible を true、nature_up と nature_down を null に。能力一覧が表示されていない画面では marks_visible・stats・sp を null に。
+mons は画面の並び順で最大6体。`);
   if (!out || !Array.isArray(out.mons)) { if (out) toast("ポケモンを読み取れませんでした", true); return; }
-  const rows = out.mons.slice(0, 6).map((m) => {
+  const STAT_FULL = { hp: "HP", atk: "こうげき", def: "ぼうぎょ", spa: "とくこう", spd: "とくぼう", spe: "すばやさ" };
+  const int = (x) => (typeof x === "number" ? x : typeof x === "string" && /^\s*\d+\s*$/.test(x) ? parseInt(x, 10) : null);
+  const six = (o, ok) => { if (!o || typeof o !== "object") return null; const v = STAT_KEYS.map((k) => int(o[k])); return v.every((x) => Number.isInteger(x) && ok(x)) ? Object.fromEntries(STAT_KEYS.map((k, i) => [k, v[i]])) : null; };
+  const statKey = (x) => (STAT_KEYS.includes(x) && x !== "hp" ? x : Object.keys(STAT_FULL).find((k) => k !== "hp" && STAT_FULL[k] === x) || null);
+  const rows = [];
+  for (const m of out.mons.slice(0, 6)) {
     const sid = spId(unk(m.species)), s = N.sp[sid];
     const it = unk(m.item), iid = it ? itemId(it) : null;
     const ab = unk(m.ability), aid = ab ? abilId(ab) : null;
     const na = unk(m.nature), nid = na ? natId(na) : null;
     const mv = (Array.isArray(m.moves) ? m.moves : []).map(unk).filter(Boolean).slice(0, 4);
     const mids = mv.map((x) => moveId(x));
-    let sp = null;
-    if (m.sp && typeof m.sp === "object") { const v = STAT_KEYS.map((k) => m.sp[k]); if (v.every((x) => Number.isInteger(x) && x >= 0 && x <= 32) && v.reduce((a, b) => a + b, 0) <= 66) sp = Object.fromEntries(STAT_KEYS.map((k, i) => [k, v[i]])); }
-    const note = [];
+    let sp = six(m.sp, (x) => x >= 0 && x <= 32); if (sp && STAT_KEYS.reduce((t, k) => t + sp[k], 0) > 66) sp = null;
+    const seen = six(m.stats, (x) => x > 0 && x < 1000);
+    const up = statKey(unk(m.nature_up)), down = statKey(unk(m.nature_down));
+    const neutral = m.marks_visible === true && !up && !down;
+    const note = [], info = [], warn = [];
     if (it && !iid) note.push(`持ち物「${it}」`); if (ab && !(aid && s && s.abilities.includes(aid))) note.push(`特性「${ab}」`); if (na && !nid) note.push(`性格「${na}」`);
     mv.forEach((x, i) => { if (!mids[i]) note.push(`技「${x}」`); });
-    const set = sid ? { species: sid, ability: aid && s.abilities.includes(aid) ? aid : null, item: iid, nature: nid, sp, moves: [...new Set(mids.filter(Boolean))] } : null;
-    return { raw: unk(m.species) || "（名前なし）", set, note };
-  });
+    let nature = nid, ok = false;
+    if (sid && (seen || (up && down) || neutral || nid)) {
+      const r = await call("infer_stats", sid, seen, up, down, neutral, nid, sp).catch(() => null);
+      if (r) {
+        nature = r.nature || nid;
+        if (r.source === "marks") info.push(up ? `↑${STAT_FULL[up]} ↓${STAT_FULL[down]} から判定` : "補正の矢印なし（無補正）");
+        else if (r.source === "name") info.push("性格名から");
+        else if (r.source === "stats") info.push("実数値から逆算");
+        if (r.verified === true) { ok = true; info.push("実数値と一致"); }
+        else if (r.verified === false) warn.push(`実数値と合いません（実数値から計算すると ${r.stats_natures.length ? r.stats_natures.map(natName).join("・") : "該当する性格なし。読み取りの誤りの可能性"}）`);
+        if (r.name_conflict) warn.push(`画面の性格名「${na}」と矢印が食い違っています（矢印を優先）`);
+        if (r.sp) { if (r.sp_from_stats && !sp) info.push("SPは実数値から逆算"); sp = r.sp; }
+        if (r.sp_mismatch.length) warn.push(`SP（${r.sp_mismatch.map((k) => STAT_FULL[k]).join("・")}）の読み取りが実数値と合わないため、実数値から計算した値にしました`);
+        if (r.sp_ambiguous.length) info.push(`${r.sp_ambiguous.map((k) => STAT_FULL[k]).join("・")}のSPは実数値だけでは1つに決まらないため小さい方`);
+      }
+    }
+    const set = sid ? { species: sid, ability: aid && s.abilities.includes(aid) ? aid : null, item: iid, nature, sp, moves: [...new Set(mids.filter(Boolean))] } : null;
+    rows.push({ raw: unk(m.species) || "（名前なし）", set, note, info, warn, ok });
+  }
   if (!rows.length) { toast("ポケモンを読み取れませんでした", true); return; }
   const missing = (s) => [!s.ability && "特性", !s.item && "持ち物", !s.nature && "性格", !s.sp && "SP", s.moves.length < 4 && "技"].filter(Boolean);
   openSheet(`<h2>読み取り結果の確認</h2><p class="sub">画面に表示されていた分だけ読み取りました。<b>未確定</b>なので、確認してから反映してください。辞書と一致しない項目は反映しません。</p>
     ${rows.map((r, i) => `<div class="card" style="margin:8px 0"><label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-size:16px"><input type="checkbox" class="tr-ok" data-i="${i}"${r.set ? " checked" : " disabled"}><b>${esc(r.set ? spName(r.set.species) : r.raw)}</b>${r.set ? chips(N.sp[r.set.species].types) : ' <span style="color:var(--bad)">名前が辞書と一致しません</span>'}</label>
-      ${r.set ? `<div class="muted">${esc(r.set.ability ? abilName(r.set.ability) : "特性 -")} / ${esc(r.set.item ? itemName(r.set.item) : "持ち物 -")} / ${esc(r.set.nature ? natName(r.set.nature) : "性格 -")}<br>技 ${esc(r.set.moves.map(moveName).join("・") || "-")}<br>${r.set.sp ? esc(spLine(r.set.sp)) : "SP -"}</div>
+      ${r.set ? `<div class="muted">${esc(r.set.ability ? abilName(r.set.ability) : "特性 -")} / ${esc(r.set.item ? itemName(r.set.item) : "持ち物 -")} / ${esc(r.set.nature ? natName(r.set.nature) : "性格 -")}${r.info.length ? `（${esc(r.info.join("、"))}）` : ""}${r.ok ? ' <b style="color:var(--ok)">✓</b>' : ""}<br>技 ${esc(r.set.moves.map(moveName).join("・") || "-")}<br>${r.set.sp ? esc(spLine(r.set.sp)) : "SP -"}</div>
         ${missing(r.set).length ? `<div class="muted">読み取れなかった項目: ${esc(missing(r.set).join("・"))}</div>` : ""}` : ""}
+      ${r.warn.map((w) => `<div class="warn">${esc(w)}</div>`).join("")}
       ${r.note.length ? `<div class="warn">辞書と一致せず反映しない: ${esc(r.note.join("、"))}</div>` : ""}</div>`).join("")}
     <label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-size:15px;margin:10px 0"><input type="checkbox" id="tr-fill"><span>読み取れなかった項目を使用率上位の型で補う（<b>推定</b>）</span></label>
     <div class="row"><div><label for="tr-where">入れる場所</label><select id="tr-where"><option value="empty">空いている枠に追加</option><option value="replace">今のパーティと置き換え</option></select></div></div>

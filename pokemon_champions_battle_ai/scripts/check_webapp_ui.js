@@ -16,7 +16,11 @@ const URL = process.argv[2] || "http://127.0.0.1:8765/";
   await ctx.addInitScript(() => {
     const A = {
       team: { mons: [{ species: "ガブリアス", item: "こだわりスカーフ", ability: "さめはだ", nature: "ようき", moves: ["じしん", "げきりん", "ほのおのキバ", "がんせきふうじ"], sp: null },
-        { species: "かいりゅー", item: null, ability: null, nature: null, moves: ["しんそく"], sp: null }, { species: "ナゾノモノ", item: null, moves: [] }] },
+        { species: "かいりゅー", item: null, ability: null, nature: null, moves: ["しんそく"], sp: null },
+        // as read from a real summary screen; SP left unread so it has to come from the stats
+        { species: "ウルガモス", item: null, ability: "ほのおのからだ", nature: "ずぶとい", nature_up: "ぼうぎょ", nature_down: "atk", marks_visible: true, moves: ["ギガドレイン", "ほのおのまい", "ちょうのまい", "あさのひざし"],
+          stats: { hp: 192, atk: 72, def: 128, spa: 157, spd: 125, spe: "120" }, sp: null },
+        { species: "ナゾノモノ", item: null, moves: [] }] },
       preview: { opp: [{ name: "ぼーまんだ", from: "text" }, { name: "マスカーニャ", from: "text" }, { name: "カバルドン", from: "look" }, { name: "ラティアス", from: "text" }, { name: "カイリュー", from: "text" }, { name: "ミミッキュ", from: "text" }] },
       battle: { opp_species: null, opp_hp_pct: 55, opp_status: null, my_species: null, my_hp: null, my_status: null, weather: "すなあらし", terrain: null, opp_move: null, messages: ["すなあらしが ふきはじめた！"] },
     };
@@ -45,9 +49,12 @@ const URL = process.argv[2] || "http://127.0.0.1:8765/";
     await page.setInputFiles("#shot-team input[type=file]", PNG);
     await page.waitForSelector("#tr-go"); await page.screenshot({ path: `${OUT}/01b-shot-team.png` }); await page.locator("#tr-go").scrollIntoViewIfNeeded(); await page.screenshot({ path: `${OUT}/01c-shot-team-end.png` });
     const n = await page.$$eval(".tr-ok", (c) => c.map((x) => (x.disabled ? "d" : x.checked ? "y" : "n")).join(""));
-    if (n !== "yyd") throw new Error("team checkboxes " + n);
+    if (n !== "yyyd") throw new Error("team checkboxes " + n);
+    const card = await page.textContent(".tr-ok[data-i='2'] >> xpath=ancestor::div[contains(@class,'card')]");
+    for (const t of ["ずぶとい", "↑ぼうぎょ ↓こうげき から判定", "実数値と一致", "SPは実数値から逆算", "H32 B32 C2"]) if (!card.includes(t)) throw new Error("nature card lacks " + t + ": " + card);
     await page.click("#tr-go"); await page.waitForSelector('.slot[data-i="1"] >> text=カイリュー');
     if (!(await page.textContent('.slot[data-i="0"]')).includes("こだわりスカーフ")) throw new Error("item not applied");
+    if (!(await page.textContent('.slot[data-i="2"]')).includes("H32 B32 C2")) throw new Error("SP not applied");
   });
   FX.team = await page.evaluate(async () => Promise.all(["golisopod", "garchomp", "heatran", "latios", "rillaboom"].map(async (x) =>
     (await (await fetch("/api", { method: "POST", body: JSON.stringify({ name: "likely_set", args: [x, {}] }) })).json()).result)));
@@ -92,7 +99,9 @@ const URL = process.argv[2] || "http://127.0.0.1:8765/";
   await step("save-team", async () => { await page.fill("#t-name", "テスト構築"); await page.click("#b-tsave"); await page.waitForSelector("#t-list >> text=テスト構築"); });
   await step("compare", async () => {
     await page.click('.slot[data-i="5"]'); await page.waitForFunction(() => document.querySelector("#se-m0").value !== "");
-    await page.fill("#se-it", "こだわりメガネ"); await page.click("#se-extra"); await page.click("#se-cancel");
+    await page.waitForFunction(() => document.querySelector("#se-stats").textContent.includes("実数値"));
+    await page.fill("#se-it", "こだわりメガネ"); await page.evaluate(() => sgHide()); await page.click("#se-extra"); await page.click("#se-cancel");
+    await page.waitForSelector("#b-cmp:not([disabled])");
     await page.click("#b-cmp"); await idle(); await page.waitForSelector("#cmp-out table"); await noErrToast();
   });
   await step("selection", async () => {
