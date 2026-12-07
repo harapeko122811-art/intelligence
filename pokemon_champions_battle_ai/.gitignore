@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+data/pcbi.sqlite
+data/battle_history.sqlite
+data/*.sqlite-journal
+data/uploads/
