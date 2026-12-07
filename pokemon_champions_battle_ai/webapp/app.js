@@ -8,6 +8,7 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 // Pyodide 0.27.7 is served from this artifact's own files (py/): the frame blocks fetch() to CDNs.
 const PYO = new URL("py/", location.href).href;
 const KEY = "pcbi.v1";
+const APP_URL = "https://claude.ai/artifact/HQrRAPrxCk7WtZreXWLo16"; // this artifact's own page, for opening in an outside browser
 const STAT_KEYS = ["hp", "atk", "def", "spa", "spd", "spe"];
 const STAT_JA = { hp: "H", atk: "A", def: "B", spa: "C", spd: "D", spe: "S" };
 const BOOST_JA = { atk: "攻撃", def: "防御", spa: "特攻", spd: "特防", spe: "素早" };
@@ -947,8 +948,20 @@ function pageData() {
     <p class="muted">能力値・ダメージ計算はコミュニティの実装（Showdown / @smogon/calc の Champions 対応版）と713件で一致を確認したものです。ゲーム内の実測との照合は行っていません。勝率は単純化したモデルによる推定で、比較の目安です。</p>
     <p class="muted">Battle data provided by Pokémon Champions Battle Data. 使用率は順位ベースの推定を含みます。</p></div>
   <div class="card"><h3 style="margin-top:0">この端末</h3><dl class="kv"><dt>計算</dt><dd>${BE.mode === "worker" ? "ブラウザ内（バックグラウンド）" : BE.mode === "main" ? "ブラウザ内" : "テストサーバ"}</dd><dt>記録の保存先</dt><dd>${esc(Store.where())}</dd></dl>
-    <h3>ホーム画面に追加</h3><p class="muted">iPhone: Safari でこのページを開き、共有ボタン →「ホーム画面に追加」。Android: Chrome のメニュー →「ホーム画面に追加」。パソコン: Claude のデスクトップアプリからアプリとしてインストールできます。</p>
+    <h3>ホーム画面に追加</h3>
+    <p>Claude アプリの中ではホーム画面に追加できないので、まずブラウザで開きます。</p>
+    <div class="row"><a class="btn pri" href="${APP_URL}" target="_blank" rel="noopener">ブラウザで開く</a><button type="button" id="copy-url">リンクをコピー</button></div>
+    <p class="muted" style="overflow-wrap:anywhere">${APP_URL}</p>
+    <ol class="muted" style="padding-left:1.3em;margin:6px 0">
+      <li>「ブラウザで開く」を押す（Claude アプリ内の画面で開いた場合は、右下や共有メニューの「Safari で開く」）。開かないときは「リンクをコピー」して Safari に貼り付け。</li>
+      <li>Safari で claude.ai に<b>同じアカウントでログイン</b>しておく（このアプリは非公開なので、ログインしていないと開けません）。</li>
+      <li>共有ボタン →「ホーム画面に追加」。Android は Chrome のメニュー →「ホーム画面に追加」。パソコンは Claude のデスクトップアプリからインストールもできます。</li>
+    </ol>
     <button class="ghost" id="reset" style="margin-top:8px">入力中のデータを初期化</button></div>`;
+  $("#copy-url").onclick = async () => {
+    try { await navigator.clipboard.writeText(APP_URL); toast("リンクをコピーしました。Safari のアドレス欄に貼り付けてください"); }
+    catch (e) { toast("コピーできませんでした。上のリンクを長押ししてコピーしてください", true); }
+  };
   $("#reset").onclick = async () => { if (await ask("パーティ・選出・対戦中の入力を初期化します（保存した記録は残ります）", "初期化")) { S = blankState(); S.tab = "more"; S.more = "data"; save(); render(); } };
 }
 
