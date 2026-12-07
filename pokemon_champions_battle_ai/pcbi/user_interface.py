@@ -339,14 +339,16 @@ def page_meta():
     t1, t2, t3, t4, t5 = st.tabs(["使用率順位", "環境の変化", "タイプ・速度構造", "相性・対策", "データ照合"])
     with t1:
         rows = ma.ranking(conn, sid, 100)
-        df = pd.DataFrame([{"順位": r["rank"], "ポケモン": sp_name(r["species_id"]), "前回比": r["rank_change"],
+        df = pd.DataFrame([{"順位": r["rank"], "ポケモン": sp_name(r["species_id"]),
+                            "前回比": "-" if r["rank_change"] is None else f"{r['rank_change']:+d}",
                             "タイプ": "/".join(ta.ja(t) for t in gd.species[r["species_id"]].types)} for r in rows])
         st.dataframe(df, hide_index=True, height=420)
         pick = st.selectbox("ポケモン詳細", [r["species_id"] for r in rows[:100]], format_func=sp_name)
         prof = ma.species_profile(conn, sid, pick)
         cols = st.columns(3)
         for c, (k, lab_, f) in zip(cols, [("move", "技", mv_name), ("item", "持ち物", it_name), ("teammate", "同居", sp_name)]):
-            c.dataframe(pd.DataFrame([{lab_: f(r["key"]), "%": r["pct"]} for r in prof.get(k, [])[:10]]), hide_index=True)
+            c.dataframe(pd.DataFrame([{lab_: f(r["key"]), "%": "-" if r["pct"] is None else r["pct"]}
+                                      for r in prof.get(k, [])[:10]]), hide_index=True)
         st.write("**推定される型（上位3）**")
         cands = ma.likely_sets(conn, gd, sid, pick, 3)
         st.dataframe(pd.DataFrame([{"推定確率": f"{c.probability:.0%}", "持ち物": it_name(c.item), "特性": ab_name(c.ability),
