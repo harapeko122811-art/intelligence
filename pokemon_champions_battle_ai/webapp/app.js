@@ -240,6 +240,64 @@ function hpBar(p, lo, hi) {
   return s + "</div>";
 }
 
+// ------------------------------------------------------------------ input suggestions (datalist is unreliable on iOS)
+// Normalises for matching: full/half width, case, katakana -> hiragana, spaces and middle dots ignored.
+const kana = (t) => String(t || "").normalize("NFKC").toLowerCase()
+  .replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60)).replace(/[\s・]/g, "");
+const SG = { learn: [], box: null, input: null, items: [], idx: -1 };
+function sgSource(kind, input) {
+  if (kind === "species") return G.species.filter((s) => !s.mega).map((s) => ({ v: s.name, keys: [s.name, s.en || ""], sub: (s.rank ? `使用率${s.rank}位 ` : "") + s.types.map((t) => G.types[t] || t).join("/"), w: s.rank || 999, bad: !s.legal }));
+  if (kind === "items") return G.items.filter((i) => i.legal).map((i) => ({ v: i.name, keys: [i.name, i.en || ""], sub: i.mega ? "メガストーン" : i.choice ? "こだわり系" : "", w: i.mega ? 600 : 500 }));
+  const sid = input.dataset.sid;
+  const ids = kind === "learn" && SG.learn.length ? SG.learn : sid && N.learn[sid] ? N.learn[sid] : Object.keys(G.moves).filter((m) => G.moves[m].legal);
+  return ids.filter((m) => G.moves[m]).map((m) => { const x = G.moves[m]; return { v: x.name, keys: [x.name, x.en || ""], sub: `${x.cat === "Physical" ? "物理" : x.cat === "Special" ? "特殊" : "変化"}${x.power ? " 威力" + x.power : ""}`, w: 500, t: x.type }; });
+}
+function sgShow(input) {
+  const kind = input.dataset.sg, q = kana(input.value);
+  let list = sgSource(kind, input);
+  if (q) {
+    list = list.map((o) => {
+      const ks = o.keys.map(kana), pre = ks.some((k) => k.startsWith(q)), inc = ks.some((k) => k.includes(q));
+      return pre || inc ? { ...o, score: (pre ? 0 : 1000) + o.w } : null;
+    }).filter(Boolean).sort((a, b) => a.score - b.score || a.v.length - b.v.length);
+  } else if (kind === "species") list.sort((a, b) => a.w - b.w);
+  else if (kind !== "learn" && !input.dataset.sid) list = []; // items / all moves: wait for the first letter
+  list = list.slice(0, 8);
+  if (!list.length || (list.length === 1 && list[0].v === input.value)) { sgHide(); return; }
+  if (!SG.box) {
+    SG.box = document.createElement("div"); SG.box.className = "sg"; SG.box.setAttribute("role", "listbox");
+    document.body.appendChild(SG.box);
+    SG.box.addEventListener("pointerdown", (e) => e.preventDefault()); // keep the input focused
+    SG.box.addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (b) sgPick(b.dataset.v); });
+  }
+  SG.input = input; SG.items = list; SG.idx = -1;
+  SG.box.innerHTML = list.map((o, i) => `<div role="option" data-v="${esc(o.v)}" id="sg-${i}"${o.bad ? ' class="bad"' : ""}>${o.t ? typeChip(o.t) : ""}<b>${esc(o.v)}</b><span>${esc(o.sub || "")}${o.bad ? " ・使用不可" : ""}</span></div>`).join("");
+  const r = input.getBoundingClientRect(), below = window.innerHeight - r.bottom;
+  SG.box.style.cssText = `display:block;left:${Math.max(8, Math.min(r.left, window.innerWidth - Math.max(r.width, 260) - 8))}px;width:${Math.max(r.width, 260)}px;` +
+    (below > 280 || below > r.top ? `top:${r.bottom + 4}px;max-height:${Math.max(160, below - 16)}px` : `bottom:${window.innerHeight - r.top + 4}px;max-height:${Math.max(160, r.top - 16)}px`);
+  input.setAttribute("aria-expanded", "true");
+}
+function sgHide() { if (SG.box) SG.box.style.display = "none"; if (SG.input) SG.input.setAttribute("aria-expanded", "false"); SG.input = null; }
+function sgPick(v) { const inp = SG.input; if (!inp) return; inp.value = v; sgHide(); inp.dispatchEvent(new Event("change", { bubbles: true })); }
+document.addEventListener("input", (e) => { if (e.target.dataset && e.target.dataset.sg) sgShow(e.target); });
+document.addEventListener("focusin", (e) => {
+  const t = e.target; if (!t.dataset || !t.dataset.sg) return;
+  t.setAttribute("autocomplete", "off"); t.setAttribute("role", "combobox"); t.setAttribute("aria-autocomplete", "list");
+  if (t.dataset.sid && !N.learn[t.dataset.sid]) learnset(t.dataset.sid).then(() => { if (document.activeElement === t) sgShow(t); });
+  sgShow(t);
+});
+document.addEventListener("focusout", (e) => { if (e.target === SG.input) setTimeout(() => { if (SG.input && document.activeElement !== SG.input) sgHide(); }, 150); });
+document.addEventListener("keydown", (e) => {
+  if (!SG.input || e.target !== SG.input || !SG.box || SG.box.style.display === "none") return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault(); SG.idx = (SG.idx + (e.key === "ArrowDown" ? 1 : -1) + SG.items.length) % SG.items.length;
+    $$(".sg [role=option]").forEach((o, i) => o.classList.toggle("on", i === SG.idx));
+    SG.input.setAttribute("aria-activedescendant", "sg-" + SG.idx);
+  } else if (e.key === "Enter" && SG.idx >= 0) { e.preventDefault(); sgPick(SG.items[SG.idx].v); }
+  else if (e.key === "Escape") sgHide();
+});
+window.addEventListener("scroll", (e) => { if (SG.input && !(SG.box && SG.box.contains(e.target))) sgShow(SG.input); }, true);
+
 // ------------------------------------------------------------------ sheet (modal)
 let sheetClose = null;
 function openSheet(html, onClose) {
@@ -269,18 +327,18 @@ function natureOptions(sel) {
 function openSetEditor(set, title, onSave, extra) {
   set = JSON.parse(JSON.stringify(set || { species: "", ability: "", item: null, nature: "hardy", sp: {}, moves: [] }));
   openSheet(`<h2>${esc(title)}</h2>
-  <div class="row"><div><label for="se-sp">ポケモン</label><input id="se-sp" list="dl-species" autocomplete="off" value="${esc(spName(set.species))}" placeholder="名前を入力（例: ガブリアス）"></div></div>
+  <div class="row"><div><label for="se-sp">ポケモン</label><input id="se-sp" data-sg="species" autocomplete="off" value="${esc(spName(set.species))}" placeholder="名前を入力（例: ガブリアス）"></div></div>
   <div id="se-info" class="muted" style="margin:6px 0"></div>
   <div class="row"><button id="se-likely" type="button">使用率上位の型を入れる</button></div>
   <div class="row" style="margin-top:8px">
     <div><label for="se-ab">特性</label><select id="se-ab"></select></div>
-    <div><label for="se-it">持ち物</label><input id="se-it" list="dl-items" autocomplete="off" value="${esc(set.item ? itemName(set.item) : "")}" placeholder="なし"></div>
+    <div><label for="se-it">持ち物</label><input id="se-it" data-sg="items" autocomplete="off" value="${esc(set.item ? itemName(set.item) : "")}" placeholder="なし"></div>
     <div><label for="se-na">性格</label><select id="se-na">${natureOptions(set.nature || "hardy")}</select></div>
   </div>
   <h3>SP（合計66・各32まで）<span id="se-spt" class="muted"></span></h3>
-  <div class="row">${STAT_KEYS.map((k) => `<div style="flex:1 1 70px"><label for="se-s-${k}">${STAT_JA[k]}</label><input id="se-s-${k}" type="number" inputmode="numeric" min="0" max="32" value="${(set.sp || {})[k] || 0}"></div>`).join("")}</div>
+  <div class="sp-grid">${STAT_KEYS.map((k) => `<label for="se-s-${k}" class="sp-l">${STAT_JA[k]}</label><input type="range" id="se-r-${k}" min="0" max="32" step="1" value="${(set.sp || {})[k] || 0}" aria-label="${STAT_JA[k]} のSP"><input id="se-s-${k}" type="number" inputmode="numeric" min="0" max="32" value="${(set.sp || {})[k] || 0}">`).join("")}</div>
   <h3>技</h3><datalist id="dl-learn"></datalist>
-  <div class="row">${[0, 1, 2, 3].map((i) => `<div><label for="se-m${i}">技${i + 1}</label><input id="se-m${i}" list="dl-learn" autocomplete="off" value="${esc(set.moves && set.moves[i] ? moveName(set.moves[i]) : "")}"></div>`).join("")}</div>
+  <div class="row">${[0, 1, 2, 3].map((i) => `<div><label for="se-m${i}">技${i + 1}</label><input id="se-m${i}" data-sg="learn" autocomplete="off" value="${esc(set.moves && set.moves[i] ? moveName(set.moves[i]) : "")}"></div>`).join("")}</div>
   <div id="se-stats" class="muted" style="margin:10px 0"></div><div id="se-err"></div>
   <div class="row" style="margin-top:12px">${extra ? `<button type="button" id="se-extra">${esc(extra.label)}</button>` : ""}<button type="button" class="ghost" id="se-cancel">閉じる</button><button type="button" class="pri" id="se-save">保存</button></div>`);
   const fillSpecies = async (sid, keepAbility) => {
@@ -289,6 +347,7 @@ function openSetEditor(set, title, onSave, extra) {
     $("#se-info").innerHTML = `${chips(s.types)} 種族値 ${STAT_KEYS.map((k) => STAT_JA[k] + s.base[k]).join(" ")}${s.rank ? ` ・使用率 ${s.rank}位` : ""}${s.legal ? "" : ' <b style="color:var(--bad)">現レギュで使用不可</b>'}`;
     $("#se-ab").innerHTML = s.abilities.map((a) => `<option value="${esc(a)}"${a === keepAbility ? " selected" : ""}>${esc(abilName(a))}</option>`).join("");
     const ls = await learnset(sid);
+    SG.learn = ls;
     $("#dl-learn").innerHTML = ls.map((m) => `<option value="${esc(moveName(m))}">`).join("");
   };
   const read = () => {
@@ -314,6 +373,13 @@ function openSetEditor(set, title, onSave, extra) {
       if (r) $("#se-stats").innerHTML = `実数値 ${STAT_KEYS.map((k) => STAT_JA[k] + r.stats[k]).join("-")}${r.mega ? `<br>メガ ${esc(r.mega.name)} ${STAT_KEYS.map((k) => STAT_JA[k] + r.mega.stats[k]).join("-")}（${esc(r.mega.ability)}）` : ""}`;
     }
   };
+  // SP: slider and number stay in step; a slider cannot push the total past 66
+  const spOthers = (k) => STAT_KEYS.filter((x) => x !== k).reduce((t, x) => t + (parseInt($("#se-s-" + x).value, 10) || 0), 0);
+  for (const k of STAT_KEYS) {
+    $("#se-r-" + k).addEventListener("input", (e) => { const v = Math.min(+e.target.value, 66 - spOthers(k)); e.target.value = v; $("#se-s-" + k).value = v; $("#se-spt").textContent = ` 現在 ${spOthers(k) + v}`; });
+    $("#se-r-" + k).addEventListener("change", () => refresh());
+    $("#se-s-" + k).addEventListener("input", (e) => { $("#se-r-" + k).value = clamp(parseInt(e.target.value, 10) || 0, 0, 32); });
+  }
   $("#se-sp").addEventListener("change", async () => { const sid = spId($("#se-sp").value); if (sid) await fillSpecies(sid); refresh(); });
   $$("#sheetbox input, #sheetbox select").forEach((el) => el.id !== "se-sp" && el.addEventListener("change", refresh));
   $("#se-likely").onclick = async () => {
@@ -321,7 +387,7 @@ function openSetEditor(set, title, onSave, extra) {
     const x = await run("型を推定中", "likely_set", sid, {}); if (!x || !$("#se-it")) return;
     await fillSpecies(sid, x.ability);
     $("#se-it").value = x.item ? itemName(x.item) : ""; $("#se-na").innerHTML = natureOptions(x.nature);
-    for (const k of STAT_KEYS) $("#se-s-" + k).value = (x.sp || {})[k] || 0;
+    for (const k of STAT_KEYS) { $("#se-s-" + k).value = (x.sp || {})[k] || 0; $("#se-r-" + k).value = (x.sp || {})[k] || 0; }
     for (let i = 0; i < 4; i++) $("#se-m" + i).value = x.moves[i] ? moveName(x.moves[i]) : "";
     toast(x.moves.length ? "使用率データ上位の組み合わせを入れました（推定）" : "このポケモンの使用率データがありません", !x.moves.length);
     refresh();
@@ -452,7 +518,7 @@ function pageSel() {
   const my = teamSets();
   v.innerHTML = `<h2>選出</h2><p class="sub">相手の6体を入れると、自分の3体の組み合わせ20通りと先発を比べます。</p>
   ${my.length < 3 ? '<div class="warn">先に「構築」で3体以上登録してください。</div>' : ""}
-  <div class="grid2"><div class="card"><h3 style="margin-top:0">相手の6体（見せ合い）</h3><div class="row">${S.opp6.map((o, i) => `<div style="flex:1 1 45%"><label for="o${i}">${i + 1}</label><input id="o${i}" list="dl-species" autocomplete="off" value="${esc(o ? spName(o) : "")}"></div>`).join("")}</div>
+  <div class="grid2"><div class="card"><h3 style="margin-top:0">相手の6体（見せ合い）</h3><div class="row">${S.opp6.map((o, i) => `<div style="flex:1 1 45%"><label for="o${i}">${i + 1}</label><input id="o${i}" data-sg="species" autocomplete="off" value="${esc(o ? spName(o) : "")}"></div>`).join("")}</div>
     <div class="row" style="margin-top:10px"><button class="ghost" id="o-clear">クリア</button><button class="pri" id="o-go"${my.length < 3 ? " disabled" : ""}>選出を分析</button></div><p class="muted">約5〜20秒。相手の型は使用率データからの推定です。</p></div>
   <div id="sel-out">${S.sel ? selHtml(S.sel) : ""}</div></div>`;
   const read = () => S.opp6.map((_, i) => spId($("#o" + i).value));
@@ -497,8 +563,8 @@ function battleSetup() {
   view().innerHTML = `<h2>対戦サポート</h2><p class="sub">選出と相手の6体を入れて開始します。対戦中はHPや判明した情報を入力し、「局面を分析」で行動を比べます。</p>
   ${my.length < 3 ? '<div class="warn">先に「構築」で3体以上登録してください。</div>' : ""}
   <div class="grid2"><div class="card"><h3 style="margin-top:0">自分の選出（1番目が先発）</h3><div class="row">${[0, 1, 2].map((i) => `<div><label for="p${i}">${i ? i + 1 + "体目" : "先発"}</label><select id="p${i}">${opts(picks[i])}</select></div>`).join("")}</div></div>
-  <div class="card"><h3 style="margin-top:0">相手の6体</h3><div class="row">${[0, 1, 2, 3, 4, 5].map((i) => `<div style="flex:1 1 45%"><label for="q${i}">${i + 1}</label><input id="q${i}" list="dl-species" autocomplete="off" value="${esc(opp[i] ? spName(opp[i]) : "")}"></div>`).join("")}</div>
-    <div class="row" style="margin-top:8px"><div><label for="q-lead">相手の先発</label><input id="q-lead" list="dl-species" autocomplete="off" placeholder="わかったら入力"></div></div></div></div>
+  <div class="card"><h3 style="margin-top:0">相手の6体</h3><div class="row">${[0, 1, 2, 3, 4, 5].map((i) => `<div style="flex:1 1 45%"><label for="q${i}">${i + 1}</label><input id="q${i}" data-sg="species" autocomplete="off" value="${esc(opp[i] ? spName(opp[i]) : "")}"></div>`).join("")}</div>
+    <div class="row" style="margin-top:8px"><div><label for="q-lead">相手の先発</label><input id="q-lead" data-sg="species" autocomplete="off" placeholder="わかったら入力"></div></div></div></div>
   <div class="row"><button class="pri" id="b-start"${my.length < 3 ? " disabled" : ""}>対戦を開始</button></div>
   ${pend.store ? '<p class="muted">選出分析の結果を記録に添えます（振り返りで選出の判断も評価）。</p>' : ""}`;
   $("#b-start").onclick = async () => {
@@ -531,7 +597,7 @@ function battleView() {
     <div class="row"><button class="pri" id="b-analyze">局面を分析</button><button id="b-shot" hidden>スクショから入力</button></div>
     <input type="file" id="shot-file" accept="image/*" hidden>
     <p class="muted">分析は10〜60秒ほどかかります（端末の性能による）。</p>
-    <div class="card"><h3 style="margin-top:0">このターンの行動を記録</h3><div class="row"><div><label for="r-my">自分の行動</label><select id="r-my">${actionOptions()}</select></div><div><label for="r-op">相手の行動（技名や「交代」）</label><input id="r-op" list="dl-moves" autocomplete="off"></div></div>
+    <div class="card"><h3 style="margin-top:0">このターンの行動を記録</h3><div class="row"><div><label for="r-my">自分の行動</label><select id="r-my">${actionOptions()}</select></div><div><label for="r-op">相手の行動（技名や「交代」）</label><input id="r-op" data-sg="moves" data-sid="${esc(op ? op.species : "")}" autocomplete="off"></div></div>
       <details style="margin-top:6px"><summary>運の要素（あれば）</summary><div class="row">${Object.entries(EVENTS).map(([k, l]) => `<label style="display:flex;gap:6px;align-items:center;flex:1 1 45%;color:var(--ink);font-size:14px"><input type="checkbox" value="${k}" class="r-ev">${esc(l)}</label>`).join("")}</div></details>
       <button id="b-turn" style="margin-top:8px;width:100%">記録して次のターンへ</button><p class="muted">記録後、HPや交代を入力し直してください。分析結果も一緒に保存され、振り返りに使われます。</p></div>
   </div><div id="an-out">${B.analysis ? analysisHtml(B.analysis) : '<div class="card muted">「局面を分析」を押すと、推奨行動・理由・相手の想定行動・危険性を表示します。</div>'}
@@ -612,15 +678,15 @@ function editSide(side) {
   const opts = team.map((x, i) => `<option value="${i}"${i === sd.active ? " selected" : ""}>${esc(spName(x.species))}${x.hp_pct <= 0 ? "（ひんし）" : ""}</option>`).join("");
   const sp = m ? N.sp[m.species] : null;
   openSheet(`<h2>${side === "me" ? "自分" : "相手"}の状態</h2>
-  <div class="row"><div><label for="e-act">場のポケモン（交代）</label><select id="e-act">${sd.active == null ? '<option value="">-</option>' : ""}${opts}</select></div>${side === "opp" ? `<div><label for="e-new">見せ合いにいないポケモン</label><input id="e-new" list="dl-species" autocomplete="off"></div>` : ""}</div>
+  <div class="row"><div><label for="e-act">場のポケモン（交代）</label><select id="e-act">${sd.active == null ? '<option value="">-</option>' : ""}${opts}</select></div>${side === "opp" ? `<div><label for="e-new">見せ合いにいないポケモン</label><input id="e-new" data-sg="species" autocomplete="off"></div>` : ""}</div>
   ${m ? `<h3>HP</h3><div class="row"><div><label for="e-hp">残りHP（%）</label><input id="e-hp" type="number" inputmode="decimal" min="0" max="100" step="0.1" value="${Math.round(m.hp_pct * 10) / 10}"></div>${side === "me" && m.max_hp ? `<div><label for="e-hpa">実数値（最大 ${m.max_hp}）</label><input id="e-hpa" type="number" inputmode="numeric" min="0" max="${m.max_hp}" value="${m.hp_abs ?? ""}"></div>` : ""}</div>
   <input type="range" id="e-hpr" min="0" max="100" step="1" value="${Math.round(m.hp_pct)}" aria-label="HP%" style="margin-top:6px">
   <div class="row" style="margin-top:8px"><div><label for="e-st">状態異常</label><select id="e-st">${Object.entries(STATUS).map(([k, l]) => `<option value="${k}"${(m.status || "") === k ? " selected" : ""}>${l}</option>`).join("")}</select></div>
   <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" id="e-mega"${m.mega ? " checked" : ""}>メガシンカ済み</label>
   <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" id="e-used"${m.item_consumed ? " checked" : ""}>持ち物を消費（タスキ等）</label></div>
   <h3>能力ランク</h3><div class="steps">${Object.keys(BOOST_JA).map((k) => `<div class="step"><span>${BOOST_JA[k]}</span><b id="bo-${k}">${m.boosts[k] || 0}</b><div><button type="button" data-bo="${k}" data-d="-1" aria-label="${BOOST_JA[k]}を下げる">−</button><button type="button" data-bo="${k}" data-d="1" aria-label="${BOOST_JA[k]}を上げる">＋</button></div></div>`).join("")}</div>
-  ${side === "opp" ? `<h3>判明した情報</h3><div class="row"><div><label for="e-item">持ち物</label><input id="e-item" list="dl-items" autocomplete="off" value="${esc(m.item_known ? itemName(m.item) : "")}" placeholder="不明"></div><div><label for="e-ab">特性</label><select id="e-ab"><option value="">不明</option>${(sp ? sp.abilities : []).map((a) => `<option value="${esc(a)}"${m.ability_known && m.ability === a ? " selected" : ""}>${esc(abilName(a))}</option>`).join("")}</select></div></div>
-    <div class="row" style="margin-top:6px">${[0, 1, 2, 3].map((i) => `<div><label for="e-m${i}">判明した技${i + 1}</label><input id="e-m${i}" list="dl-moves" autocomplete="off" value="${esc(m.moves[i] ? moveName(m.moves[i]) : "")}"></div>`).join("")}</div>` : ""}` : ""}
+  ${side === "opp" ? `<h3>判明した情報</h3><div class="row"><div><label for="e-item">持ち物</label><input id="e-item" data-sg="items" autocomplete="off" value="${esc(m.item_known ? itemName(m.item) : "")}" placeholder="不明"></div><div><label for="e-ab">特性</label><select id="e-ab"><option value="">不明</option>${(sp ? sp.abilities : []).map((a) => `<option value="${esc(a)}"${m.ability_known && m.ability === a ? " selected" : ""}>${esc(abilName(a))}</option>`).join("")}</select></div></div>
+    <div class="row" style="margin-top:6px">${[0, 1, 2, 3].map((i) => `<div><label for="e-m${i}">判明した技${i + 1}</label><input id="e-m${i}" data-sg="moves" data-sid="${esc(m.species)}" autocomplete="off" value="${esc(m.moves[i] ? moveName(m.moves[i]) : "")}"></div>`).join("")}</div>` : ""}` : ""}
   <div class="row" style="margin-top:14px"><button class="ghost" id="e-x">閉じる</button><button class="pri" id="e-ok">反映</button></div>`);
   const boosts = m ? { ...m.boosts } : {};
   $$("[data-bo]").forEach((b) => (b.onclick = () => { const k = b.dataset.bo; boosts[k] = clamp((boosts[k] || 0) + +b.dataset.d, -6, 6); $("#bo-" + k).textContent = boosts[k]; }));
@@ -806,7 +872,7 @@ function pageMore() {
 }
 function pageDex() {
   const el = $("#more");
-  el.innerHTML = `<h2>図鑑</h2><div class="row"><div><label for="dx">ポケモン</label><input id="dx" list="dl-species" autocomplete="off" placeholder="名前で検索"></div></div>
+  el.innerHTML = `<h2>図鑑</h2><div class="row"><div><label for="dx">ポケモン</label><input id="dx" data-sg="species" autocomplete="off" placeholder="名前で検索"></div></div>
   <details class="card" style="margin-top:12px"><summary>技・持ち物・特性を検索</summary><div class="row"><div><label for="dq">キーワード</label><input id="dq"></div><div><label for="dk">種類</label><select id="dk"><option value="moves">技</option><option value="items">持ち物</option><option value="abilities">特性</option></select></div><button id="dgo" style="flex:0 0 auto;align-self:flex-end">検索</button></div><div id="dres"></div></details><div id="dx-out"></div>`;
   $("#dx").onchange = async () => {
     const id = spId($("#dx").value); if (!id) return;
@@ -835,7 +901,7 @@ async function pageMeta() {
   const ch = r.changes;
   $("#m-out").outerHTML = `<div class="grid2"><div class="card"><h3 style="margin-top:0">使用率ランキング</h3><div class="scroll" style="max-height:520px;overflow:auto"><table><thead><tr><th class="num">順位</th><th>ポケモン</th><th class="num">変動</th></tr></thead><tbody>${r.ranking.map((x) => `<tr><td class="num">${x.rank}</td><td>${esc(x.name)} ${chips(x.types)}</td><td class="num">${x.change == null ? "-" : x.change > 0 ? "▲" + x.change : x.change < 0 ? "▼" + -x.change : "→"}</td></tr>`).join("")}</tbody></table></div></div>
     <div><div class="card"><h3 style="margin-top:0">よく使われる攻撃タイプ</h3>${bars(r.attacking)}<p class="muted">物理技の割合 ${pct(r.physical_ratio)}・変化技 ${pct(r.status_share)}（${esc(r.weighting)}）</p></div>
-    <div class="card"><h3 style="margin-top:0">対策を考える</h3><div class="row"><div><label for="ct">対策したいポケモン</label><input id="ct" list="dl-species" autocomplete="off"></div></div><div id="ct-out"></div></div></div></div>
+    <div class="card"><h3 style="margin-top:0">対策を考える</h3><div class="row"><div><label for="ct">対策したいポケモン</label><input id="ct" data-sg="species" autocomplete="off"></div></div><div id="ct-out"></div></div></div></div>
     ${ch ? `<div class="grid2"><div class="card"><h3 style="margin-top:0">上昇（${esc(ch.vs.season || ch.vs.collected_at)} 比）</h3>${ch.rising.map((x) => `<div>${esc(x.name)} <span class="muted">${esc(x.prev_rank ?? "")}→${esc(x.rank ?? "")}位</span></div>`).join("") || "-"}${ch.new.length ? `<h3>新しく上位に</h3>${ch.new.map((x) => esc(x.name)).join("、")}` : ""}</div><div class="card"><h3 style="margin-top:0">下降</h3>${ch.falling.map((x) => `<div>${esc(x.name)} <span class="muted">${esc(x.prev_rank ?? "")}→${esc(x.rank ?? "")}位</span></div>`).join("") || "-"}</div></div>` : ""}
     ${r.shifts.length ? `<details class="card"><summary>型の変化（採用率の増減）</summary><div class="scroll"><table class="stack"><thead><tr><th>ポケモン</th><th>項目</th><th class="num">前</th><th class="num">今</th><th class="num">増減</th></tr></thead><tbody>${r.shifts.map((s) => `<tr><td>${esc(s.name)}</td><td>${esc(s.key)}</td><td class="num">${esc(s.old ?? "-")}</td><td class="num">${esc(s.new ?? "-")}</td><td class="num">${s.delta > 0 ? "+" : ""}${s.delta}</td></tr>`).join("")}</tbody></table></div></details>` : ""}
     <details class="card"><summary>素早さの目安</summary><div class="scroll"><table class="stack"><thead><tr><th>ポケモン</th><th class="num">種族値</th><th class="num">よくある実数値</th><th class="num">範囲</th><th class="num">スカーフ率</th></tr></thead><tbody>${r.speed.map((s) => `<tr><td>${esc(s.name)}</td><td class="num">${s.base}</td><td class="num">${s.typical ?? "-"}</td><td class="num">${s.lo}〜${s.hi}</td><td class="num">${s.scarf != null ? s.scarf.toFixed(1) + "%" : "-"}</td></tr>`).join("")}</tbody></table></div></details>

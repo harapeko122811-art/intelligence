@@ -41,6 +41,22 @@ const URL = process.argv[2] || "http://127.0.0.1:8765/";
     await page.click("#se-save");
     await page.waitForSelector('.slot[data-i="5"] >> text=アシレーヌ');
   });
+  await step("suggest+slider", async () => {
+    await page.click('.slot[data-i="5"]'); await page.waitForFunction(() => document.querySelector("#se-m0").value !== "");
+    await page.fill("#se-sp", ""); await page.type("#se-sp", "がぶ"); // hiragana matches katakana names
+    await page.waitForSelector('.sg [data-v="ガブリアス"]'); await page.screenshot({ path: `${OUT}/02b-suggest.png` });
+    await page.click('.sg [data-v="ガブリアス"]'); await page.waitForFunction(() => document.querySelector("#se-info").textContent.includes("種族値"));
+    await page.fill("#se-it", ""); await page.type("#se-it", "スカー"); await page.click('.sg [data-v="こだわりスカーフ"]');
+    if ((await page.inputValue("#se-it")) !== "こだわりスカーフ") throw new Error("item not picked");
+    await page.fill("#se-m0", ""); await page.type("#se-m0", "じし"); await page.click('.sg [data-v="じしん"]');
+    for (const k of ["hp", "atk", "def", "spa", "spd", "spe"]) await page.fill("#se-s-" + k, "0");
+    await page.fill("#se-r-atk", "32"); await page.dispatchEvent("#se-r-atk", "input"); await page.fill("#se-r-spe", "32"); await page.dispatchEvent("#se-r-spe", "input");
+    await page.fill("#se-r-hp", "20"); await page.dispatchEvent("#se-r-hp", "input"); // only 2 left: capped
+    const v = await page.evaluate(() => ["atk", "spe", "hp"].map((k) => document.querySelector("#se-s-" + k).value).join(","));
+    if (v !== "32,32,2") throw new Error("slider values " + v);
+    await page.screenshot({ path: `${OUT}/02c-sliders.png` });
+    await page.click("#se-cancel");
+  });
   await step("check+eval", async () => {
     await page.click("#b-check"); await idle(); await page.waitForSelector("#t-out .okbox, #t-out .err");
     await page.click("#b-eval"); await idle(); await page.waitForSelector("#t-out .big"); await noErrToast();
