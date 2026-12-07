@@ -34,13 +34,20 @@ function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e
 
 // ------------------------------------------------------------------ backend (Pyodide worker / main thread / test HTTP)
 const BE = { mode: "", worker: null, seq: 0, pending: new Map(), api: null };
-const BOOT = { note: "" };
+const BOOT = { note: "", t0: Date.now(), lastStep: Date.now() };
+function blog(t) {
+  BOOT.lastStep = Date.now();
+  const el = document.getElementById("bootlog"); if (!el) return;
+  el.textContent += `${((Date.now() - BOOT.t0) / 1000).toFixed(1)}s ${t}\n`; el.scrollTop = el.scrollHeight;
+}
+document.addEventListener("securitypolicyviolation", (e) => blog("ブロック: " + e.violatedDirective + " " + e.blockedURI));
 let G = null; // init metadata
 function bootProgress(frac, msg) {
   const b = $("#bootbar"); if (b) b.style.width = Math.round(clamp(frac, 0.02, 1) * 100) + "%";
   if (msg) { const m = $("#bootmsg"); if (m) m.textContent = msg; }
 }
 function onProgress(p) {
+  BOOT.lastStep = Date.now();
   const mb = (n) => (n / 1048576).toFixed(1);
   if (p.label === "Python 実行環境") bootProgress(0.12, "Python 実行環境を読み込んでいます…");
   else if (p.label === "SQLite") bootProgress(0.4, "データベース機能を読み込んでいます…");
@@ -51,18 +58,23 @@ function onProgress(p) {
 function bootWorker(base) {
   return new Promise((resolve, reject) => {
     let w;
-    try { w = new Worker(new URL("worker.js", location.href)); } catch (e) { reject(e); return; }
+    blog("バックグラウンド起動を開始");
+    try { w = new Worker(new URL("worker.js", location.href)); } catch (e) { blog("Worker 作成失敗: " + e.message); reject(e); return; }
     // The worker sends a heartbeat every few seconds. iOS can kill a memory-heavy worker without any
     // error event, so silence means it is gone: fall back to running on the page itself.
     let last = Date.now(), done = false;
-    const watch = setInterval(() => { if (Date.now() - last > 75000) fail(new Error("計算エンジン（バックグラウンド）が応答しません")); }, 5000);
-    const fail = (e) => { if (done) return; done = true; clearInterval(watch); w.terminate(); BE.worker = null; reject(e); };
-    w.onerror = (e) => fail(new Error(e.message || "worker error"));
+    const watch = setInterval(() => {
+      if (Date.now() - last > 75000) fail(new Error("計算エンジン（バックグラウンド）が応答しません"));
+      else if (Date.now() - BOOT.lastStep > 90000) fail(new Error("バックグラウンドでの起動が90秒進みません"));
+    }, 5000);
+    const fail = (e) => { if (done) return; done = true; blog("中断: " + (e.message || e)); clearInterval(watch); w.terminate(); BE.worker = null; reject(e); };
+    w.onerror = (e) => { blog("Worker エラー: " + (e.message || "?")); fail(new Error(e.message || "worker error")); };
     w.onmessage = (e) => {
       last = Date.now();
       const d = e.data;
       if (d.beat) return;
-      if (d.progress) { onProgress(d.progress); return; }
+      if (d.log) { blog(d.log); return; }
+      if (d.progress) { BOOT.lastStep = Date.now(); onProgress(d.progress); return; }
       const p = BE.pending.get(d.id);
       if (!p) return;
       BE.pending.delete(d.id);
@@ -86,11 +98,15 @@ async function fetchBytes(url, label) {
 }
 async function bootMain(base) {
   BE.mode = "main";
+  blog("通常モードで起動を開始");
   onProgress({ label: "Python 実行環境" });
   if (!window.loadPyodide) await new Promise((res, rej) => { const s = document.createElement("script"); s.src = PYO + "pyodide.js"; s.onload = res; s.onerror = () => rej(new Error("Pyodide を読み込めませんでした（通信を確認してください）")); document.head.appendChild(s); });
-  const py = await window.loadPyodide({ indexURL: PYO });
+  blog("M: pyodide.js 完了 → 実行環境を起動中");
+  const py = await window.loadPyodide({ indexURL: PYO, stdout: (t) => blog("py: " + t), stderr: (t) => blog("py err: " + t) });
+  blog("M: 実行環境 起動完了 " + py.version);
   onProgress({ label: "SQLite" });
-  await py.loadPackage("sqlite3");
+  await py.loadPackage("sqlite3", { messageCallback: (t) => blog("pkg: " + t), errorCallback: (t) => blog("pkg err: " + t) });
+  blog("M: sqlite3 完了");
   const db = await fetchBytes(base + "pcbi_db.json", "ゲームデータ");
   const src = JSON.parse(new TextDecoder().decode(await fetchBytes(base + "pcbi_src.json", "計算エンジン")));
   const dir = "/home/pyodide/app";
@@ -111,7 +127,10 @@ async function bootBackend() {
     console.warn("worker unavailable, using main thread:", e);
     bootProgress(0.1, "別の方法で起動し直しています…（" + (e.message || e) + "）");
     BOOT.note = "通常モードで起動中（画面が一時的に止まることがあります）";
-    return bootMain(base);
+    BOOT.lastStep = Date.now();
+    return Promise.race([bootMain(base), new Promise((_, rej) => {
+      const iv = setInterval(() => { if (Date.now() - BOOT.lastStep > 150000) { clearInterval(iv); rej(new Error("通常モードでも150秒進みません")); } }, 5000);
+    })]);
   }
 }
 async function call(name, ...args) {
@@ -881,7 +900,8 @@ window.addEventListener("error", (e) => toast("エラー: " + e.message, true));
 window.addEventListener("unhandledrejection", (e) => toast("エラー: " + ((e.reason && e.reason.message) || e.reason), true));
 (async function main() {
   Store.init();
-  const t0 = Date.now();
+  const t0 = BOOT.t0;
+  blog("起動 " + navigator.userAgent.replace(/^Mozilla\/5\.0 /, "").slice(0, 120));
   const tick = setInterval(() => {
     const sec = Math.round((Date.now() - t0) / 1000), el = $("#bootsub"); if (!el) return;
     el.textContent = `${sec}秒経過${BOOT.note ? "・" + BOOT.note : ""}${sec > 25 ? "。初回は回線により1〜3分かかります" : ""}`;
@@ -889,7 +909,8 @@ window.addEventListener("unhandledrejection", (e) => toast("エラー: " + ((e.r
   try { G = await bootBackend(); }
   catch (e) {
     clearInterval(tick);
-    bootProgress(1, "起動できませんでした: " + (e.message || e));
+    blog("失敗: " + (e.message || e));
+    bootProgress(1, "起動できませんでした: " + (e.message || e) + "（下の記録の画面写真を送ってください）");
     const b = document.createElement("button"); b.className = "pri"; b.textContent = "もう一度試す"; b.style.marginTop = "16px";
     b.onclick = () => location.reload(); $("#boot").appendChild(b);
     return;
