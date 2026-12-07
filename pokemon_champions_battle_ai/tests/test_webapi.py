@@ -98,3 +98,13 @@ def test_infer_stats_from_summary_screen(meta):
     r = call("infer_stats", "volcarona", seen, "def", "atk")
     assert r["nature"] == "bold" and r["verified"] is True
     assert r["sp"] == {"hp": 32, "atk": 0, "def": 32, "spa": 2, "spd": 0, "spe": 0}
+
+
+def test_stat_values_tell_regional_forms_apart(meta):
+    # a real summary screen: キュウコン（アローラのすがた）H150 A78 B104 C133 D120 S161, SP 2/0/0/32/0/32, ずぶとい.
+    # The name at the top of that screen is just キュウコン, so the stats must separate it from the Kanto form.
+    seen = {"hp": 150, "atk": 78, "def": 104, "spa": 133, "spd": 120, "spe": 161}
+    alola = call("infer_stats", "ninetalesalola", seen, "def", "atk")
+    assert alola["verified"] is True and alola["nature"] == "bold"
+    assert alola["sp"] == {"hp": 2, "atk": 0, "def": 0, "spa": 32, "spd": 0, "spe": 32}
+    assert call("infer_stats", "ninetales", seen, "def", "atk")["verified"] is False

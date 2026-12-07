@@ -20,6 +20,10 @@ const URL = process.argv[2] || "http://127.0.0.1:8765/";
         // as read from a real summary screen; SP left unread so it has to come from the stats
         { species: "ウルガモス", item: null, ability: "ほのおのからだ", nature: "ずぶとい", nature_up: "ぼうぎょ", nature_down: "atk", marks_visible: true, moves: ["ギガドレイン", "ほのおのまい", "ちょうのまい", "あさのひざし"],
           stats: { hp: 192, atk: 72, def: 128, spa: 157, spd: 125, spe: "120" }, sp: null },
+        // a regional form: once with its label and types (as on the real screen), once with nothing but the stat values
+        { species: "キュウコン", form: "アローラのすがた", types: ["こおり", "フェアリー"], num: 38, ability: "ゆきふらし", nature: "ずぶとい", nature_up: "def", nature_down: "atk", marks_visible: true,
+          moves: ["フリーズドライ", "アンコール", "ふぶき", "オーロラベール"], stats: { hp: 150, atk: 78, def: 104, spa: 133, spd: 120, spe: 161 }, sp: { hp: 2, atk: 0, def: 0, spa: 32, spd: 0, spe: 32 } },
+        { species: "キュウコン", ability: null, nature: null, nature_up: "def", nature_down: "atk", marks_visible: true, moves: [], stats: { hp: 150, atk: 78, def: 104, spa: 133, spd: 120, spe: 161 }, sp: null },
         { species: "ナゾノモノ", item: null, moves: [] }] },
       preview: { opp: [{ name: "ぼーまんだ", from: "text" }, { name: "マスカーニャ", from: "text" }, { name: "カバルドン", from: "look" }, { name: "ラティアス", from: "text" }, { name: "カイリュー", from: "text" }, { name: "ミミッキュ", from: "text" }] },
       battle: { opp_species: null, opp_hp_pct: 55, opp_status: null, my_species: null, my_hp: null, my_status: null, weather: "すなあらし", terrain: null, opp_move: null, messages: ["すなあらしが ふきはじめた！"] },
@@ -47,9 +51,13 @@ const URL = process.argv[2] || "http://127.0.0.1:8765/";
   await step("shot-team", async () => {
     await page.waitForSelector("#shot-team:not([hidden])");
     await page.setInputFiles("#shot-team input[type=file]", PNG);
-    await page.waitForSelector("#tr-go"); await page.screenshot({ path: `${OUT}/01b-shot-team.png` }); await page.locator("#tr-go").scrollIntoViewIfNeeded(); await page.screenshot({ path: `${OUT}/01c-shot-team-end.png` });
+    await page.waitForSelector("#tr-go"); await page.locator(".tr-ok[data-i='3']").scrollIntoViewIfNeeded(); await page.screenshot({ path: `${OUT}/01b-shot-team.png` }); await page.locator("#tr-go").scrollIntoViewIfNeeded(); await page.screenshot({ path: `${OUT}/01c-shot-team-end.png` });
     const n = await page.$$eval(".tr-ok", (c) => c.map((x) => (x.disabled ? "d" : x.checked ? "y" : "n")).join(""));
-    if (n !== "yyyd") throw new Error("team checkboxes " + n);
+    if (n !== "yyyyyd") throw new Error("team checkboxes " + n);
+    const cardOf = (i) => page.textContent(`.tr-ok[data-i='${i}'] >> xpath=ancestor::div[contains(@class,'card')]`);
+    for (const [i, want] of [[3, ["キュウコン（アローラのすがた）", "姿: 表記から判定", "ゆきふらし", "実数値と一致"]], [4, ["キュウコン（アローラのすがた）", "姿: 実数値から判定", "実数値と一致", "H2 C32 S32"]]]) {
+      const t = await cardOf(i); for (const w of want) if (!t.includes(w)) throw new Error(`card ${i} lacks ${w}: ${t}`);
+    }
     const card = await page.textContent(".tr-ok[data-i='2'] >> xpath=ancestor::div[contains(@class,'card')]");
     for (const t of ["ずぶとい", "↑ぼうぎょ ↓こうげき から判定", "実数値と一致", "SPは実数値から逆算", "H32 B32 C2"]) if (!card.includes(t)) throw new Error("nature card lacks " + t + ": " + card);
     await page.click("#tr-go"); await page.waitForSelector('.slot[data-i="1"] >> text=カイリュー');

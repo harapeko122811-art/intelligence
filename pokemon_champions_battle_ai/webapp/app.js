@@ -773,20 +773,24 @@ async function readShot(file) {
   if (!S.battle) return;
   const st = S.battle.state; const me = mon("me"), op = mon("opp");
   const prompt = `これは「Pokémon Champions」(ポケモンのシングルバトル) の対戦画面のスクリーンショットです。画面に実際に表示されている情報だけを読み取り、次のJSONだけを返してください（説明文なし）。読めない・表示されていない項目は null にしてください。推測で埋めないでください。
-{"opp_species": "相手の場のポケモン名(日本語)", "opp_hp_pct": 相手のHPバーの残り割合0-100, "opp_status": "やけど/まひ/どく/もうどく/ねむり/こおり または null",
- "my_species": "自分の場のポケモン名", "my_hp": 自分の現在HP(数値), "my_max_hp": 自分の最大HP(数値), "my_status": "...",
+{"opp_species": "相手の場のポケモン名(日本語)", "opp_form": "相手の姿・フォルムの表記（「アローラのすがた」など。表示があれば）", "opp_hp_pct": 相手のHPバーの残り割合0-100, "opp_status": "やけど/まひ/どく/もうどく/ねむり/こおり または null",
+ "my_species": "自分の場のポケモン名", "my_form": "自分の姿・フォルムの表記", "my_hp": 自分の現在HP(数値), "my_max_hp": 自分の最大HP(数値), "my_status": "...",
  "weather": "にほんばれ/あめ/すなあらし/ゆき または null", "terrain": "エレキフィールド/グラスフィールド/サイコフィールド/ミストフィールド または null",
  "opp_move": "メッセージ欄に出ている相手の技名 または null", "messages": ["画面のメッセージ文"]}
 参考: 自分の選出は ${st.me.team.map((m) => spName(m.species)).join("、")}、相手の見せ合いは ${(st.opp_preview || []).map(spName).join("、")}、現在の場は 自分=${me ? spName(me.species) : "-"} 相手=${op ? spName(op.species) : "-"}。`;
   const out = await readImage(file, prompt);
   if (!out || !S.battle) return;
   const rev = (k) => Object.entries(k).reduce((a, [x, y]) => ((a[y] = x), a), {});
+  // a name without its form label: prefer the form already known in this battle (team / team preview)
+  const known = (name, form, pool) => { const p = pickForm(name, { form }); if (!p.id) return null; const n = N.sp[p.id].num; return (!unk(form) && pool.find((id) => N.sp[id] && N.sp[id].num === n)) || p.id; };
+  const oppId = known(out.opp_species, out.opp_form, [...(st.opp_preview || []), ...st.opp.team.map((x) => x.species)]);
+  const myId = known(out.my_species, out.my_form, st.me.team.map((x) => x.species));
   const stR = rev(STATUS), wR = rev(WEATHER), tR = rev(TERRAIN);
   const items = [
-    ["opp_species", "相手の場のポケモン", out.opp_species, spId(out.opp_species) ? spName(spId(out.opp_species)) : null],
+    ["opp_species", "相手の場のポケモン", out.opp_species, oppId ? spName(oppId) : null],
     ["opp_hp_pct", "相手のHP%", out.opp_hp_pct, typeof out.opp_hp_pct === "number" && out.opp_hp_pct >= 0 && out.opp_hp_pct <= 100 ? out.opp_hp_pct : null],
     ["opp_status", "相手の状態異常", out.opp_status, out.opp_status && stR[out.opp_status] ? out.opp_status : null],
-    ["my_species", "自分の場のポケモン", out.my_species, spId(out.my_species) && st.me.team.some((m) => m.species === spId(out.my_species)) ? spName(spId(out.my_species)) : null],
+    ["my_species", "自分の場のポケモン", out.my_species, myId && st.me.team.some((m) => m.species === myId) ? spName(myId) : null],
     ["my_hp", "自分の残りHP（実数値）", out.my_hp, typeof out.my_hp === "number" && out.my_hp >= 0 ? out.my_hp : null],
     ["my_status", "自分の状態異常", out.my_status, out.my_status && stR[out.my_status] ? out.my_status : null],
     ["weather", "天候", out.weather, out.weather && wR[out.weather] ? out.weather : null],
@@ -877,15 +881,36 @@ async function readImage(file, prompt) {
 }
 const unk = (v) => (v == null || v === "" || v === "null" ? null : v);
 
+// Regional forms and other formes can share the name shown on screen (キュウコン / キュウコン（アローラのすがた）).
+// The form label, the types, the ability and the dex number narrow the candidates; each filter applies only if something is left.
+const typeIdOf = (t) => { t = unk(t); if (!t) return null; if (G.types[t]) return t; const k = kana(t); return Object.keys(G.types).find((id) => kana(G.types[id]) === k) || null; };
+function pickForm(name, opt = {}) {
+  name = unk(name); const form = unk(opt.form);
+  const exact = spId(name), direct = form && name ? spId(`${name}（${form}）`) || spId(name + form) : null;
+  if (direct) return { id: direct, cands: [direct], by: "表記" };
+  const num = exact ? N.sp[exact].num : Number.isInteger(opt.num) ? opt.num : null;
+  let c = num == null ? [] : G.species.filter((x) => x.num === num && !x.mega);
+  if (c.length <= 1) return { id: exact || (c[0] && c[0].id) || null, cands: c.map((x) => x.id), by: null };
+  const by = [];
+  const keep = (label, f) => { const x = c.filter(f); if (x.length && x.length < c.length) { c = x; by.push(label); } };
+  if (form) { const k = kana(form).replace(/のすがた|すがた|ふぉるむ/g, ""); if (k) keep("表記", (x) => kana(x.name).includes(k)); }
+  const types = (Array.isArray(opt.types) ? opt.types : []).map(typeIdOf).filter(Boolean);
+  if (types.length) keep("タイプ", (x) => x.types.length === types.length && types.every((t) => x.types.includes(t)));
+  if (opt.ability) { const a = abilId(opt.ability); if (a) keep("特性", (x) => x.abilities.includes(a)); }
+  const id = c.length === 1 ? c[0].id : (c.find((x) => x.id === exact) || c[0]).id;
+  return { id, cands: c.map((x) => x.id), by: by.join("・") || null };
+}
+
 // 構築: party / box / summary screens -> up to 6 sets
 async function readTeamShot(file) {
   const out = await readImage(file, `これは「Pokémon Champions」(ポケモンのシングルバトル) のスクリーンショットです（パーティ・ボックス・ポケモンの詳細（個別設定）などの画面）。画面に実際に表示されている自分のポケモンの情報だけを読み取り、次のJSONだけを返してください（説明文なし）。
 表示されていない・読めない項目は null にしてください。推測で埋めないでください。名前は画面の表記（日本語）のまま書いてください。
-{"mons":[{"species":"ポケモン名","item":"持ち物","ability":"特性","nature":"性格名（「能力補正」などの欄に出ている名前）","nature_up":"上昇補正の矢印が付いた能力のキー","nature_down":"下降補正の矢印が付いた能力のキー","marks_visible":true,"moves":["技名"],"stats":{"hp":実数値,"atk":実数値,"def":実数値,"spa":実数値,"spd":実数値,"spe":実数値},"sp":{"hp":数値,"atk":数値,"def":数値,"spa":数値,"spd":数値,"spe":数値}}]}
+{"mons":[{"species":"ポケモン名","form":"「アローラのすがた」などの姿・フォルムの表記","types":["タイプ名"],"num":図鑑番号,"item":"持ち物","ability":"特性","nature":"性格名（「能力補正」などの欄に出ている名前）","nature_up":"上昇補正の矢印が付いた能力のキー","nature_down":"下降補正の矢印が付いた能力のキー","marks_visible":true,"moves":["技名"],"stats":{"hp":実数値,"atk":実数値,"def":実数値,"spa":実数値,"spd":実数値,"spe":実数値},"sp":{"hp":数値,"atk":数値,"def":数値,"spa":数値,"spd":数値,"spe":数値}}]}
 能力のキー: hp=HP, atk=こうげき, def=ぼうぎょ, spa=とくこう, spd=とくぼう, spe=すばやさ。
 詳細画面の能力一覧は、各行が「能力名・補正の矢印（あれば）・実数値・バー・能力ポイント」の順です。実数値を stats に、行の右端の数字（能力ポイント、0〜32）を sp に入れてください。
 補正の矢印: 赤・ピンクの上向きの矢印が付いた能力が nature_up、青の下向きの矢印が付いた能力が nature_down です。
 能力一覧が表示されていて矢印が1つも無ければ marks_visible を true、nature_up と nature_down を null に。能力一覧が表示されていない画面では marks_visible・stats・sp を null に。
+姿・フォルムの表記（図鑑番号の横など）とタイプが表示されていれば、必ず form と types に入れてください。species には表記を含めず名前だけを入れてください。
 mons は画面の並び順で最大6体。`);
   if (!out || !Array.isArray(out.mons)) { if (out) toast("ポケモンを読み取れませんでした", true); return; }
   const STAT_FULL = { hp: "HP", atk: "こうげき", def: "ぼうぎょ", spa: "とくこう", spd: "とくぼう", spe: "すばやさ" };
@@ -894,7 +919,6 @@ mons は画面の並び順で最大6体。`);
   const statKey = (x) => (STAT_KEYS.includes(x) && x !== "hp" ? x : Object.keys(STAT_FULL).find((k) => k !== "hp" && STAT_FULL[k] === x) || null);
   const rows = [];
   for (const m of out.mons.slice(0, 6)) {
-    const sid = spId(unk(m.species)), s = N.sp[sid];
     const it = unk(m.item), iid = it ? itemId(it) : null;
     const ab = unk(m.ability), aid = ab ? abilId(ab) : null;
     const na = unk(m.nature), nid = na ? natId(na) : null;
@@ -905,6 +929,23 @@ mons は画面の並び順で最大6体。`);
     const up = statKey(unk(m.nature_up)), down = statKey(unk(m.nature_down));
     const neutral = m.marks_visible === true && !up && !down;
     const note = [], info = [], warn = [];
+    const pf = pickForm(m.species, { form: m.form, types: m.types, num: int(m.num), ability: ab });
+    let sid = pf.id;
+    const forms = sid ? G.species.filter((x) => x.num === N.sp[sid].num && !x.mega).map((x) => x.id) : [];
+    if (seen && forms.length > 1) {
+      // try every form with this dex number against the stat values
+      const all = forms;
+      const fit = [];
+      for (const id of all) { const r = await call("infer_stats", id, seen, up, down, neutral, nid, sp).catch(() => null); if (r && r.verified) fit.push(id); }
+      const inC = fit.filter((id) => pf.cands.includes(id));
+      if (inC.length === 1 && (inC[0] !== sid || pf.cands.length > 1)) { sid = inC[0]; pf.by = (pf.by ? pf.by + "・" : "") + "実数値"; }
+      else if (!inC.length && fit.length === 1) { warn.push(`${spName(sid)} では実数値が合わず、${spName(fit[0])} なら一致するため、そちらにしました`); sid = fit[0]; pf.by = "実数値"; }
+    }
+    if (forms.length > 1) {
+      if (pf.by) info.push(`姿: ${pf.by}から判定`);
+      else warn.push(`${N.sp[sid].name} には別の姿があります。姿が読み取れなかったので、違っていたら各枠で直してください`);
+    }
+    const s = N.sp[sid];
     if (it && !iid) note.push(`持ち物「${it}」`); if (ab && !(aid && s && s.abilities.includes(aid))) note.push(`特性「${ab}」`); if (na && !nid) note.push(`性格「${na}」`);
     mv.forEach((x, i) => { if (!mids[i]) note.push(`技「${x}」`); });
     let nature = nid, ok = false;
@@ -929,7 +970,7 @@ mons は画面の並び順で最大6体。`);
   if (!rows.length) { toast("ポケモンを読み取れませんでした", true); return; }
   const missing = (s) => [!s.ability && "特性", !s.item && "持ち物", !s.nature && "性格", !s.sp && "SP", s.moves.length < 4 && "技"].filter(Boolean);
   openSheet(`<h2>読み取り結果の確認</h2><p class="sub">画面に表示されていた分だけ読み取りました。<b>未確定</b>なので、確認してから反映してください。辞書と一致しない項目は反映しません。</p>
-    ${rows.map((r, i) => `<div class="card" style="margin:8px 0"><label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-size:16px"><input type="checkbox" class="tr-ok" data-i="${i}"${r.set ? " checked" : " disabled"}><b>${esc(r.set ? spName(r.set.species) : r.raw)}</b>${r.set ? chips(N.sp[r.set.species].types) : ' <span style="color:var(--bad)">名前が辞書と一致しません</span>'}</label>
+    ${rows.map((r, i) => `<div class="card" style="margin:8px 0"><label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-size:16px"><input type="checkbox" class="tr-ok" data-i="${i}"${r.set ? " checked" : " disabled"}><span><b>${esc(r.set ? spName(r.set.species) : r.raw)}</b> ${r.set ? chips(N.sp[r.set.species].types) : '<span style="color:var(--bad)">名前が辞書と一致しません</span>'}</span></label>
       ${r.set ? `<div class="muted">${esc(r.set.ability ? abilName(r.set.ability) : "特性 -")} / ${esc(r.set.item ? itemName(r.set.item) : "持ち物 -")} / ${esc(r.set.nature ? natName(r.set.nature) : "性格 -")}${r.info.length ? `（${esc(r.info.join("、"))}）` : ""}${r.ok ? ' <b style="color:var(--ok)">✓</b>' : ""}<br>技 ${esc(r.set.moves.map(moveName).join("・") || "-")}<br>${r.set.sp ? esc(spLine(r.set.sp)) : "SP -"}</div>
         ${missing(r.set).length ? `<div class="muted">読み取れなかった項目: ${esc(missing(r.set).join("・"))}</div>` : ""}` : ""}
       ${r.warn.map((w) => `<div class="warn">${esc(w)}</div>`).join("")}
@@ -966,13 +1007,13 @@ mons は画面の並び順で最大6体。`);
 // 選出・対戦開始: team preview -> the opponent's 6
 async function readPreviewShot(file, apply) {
   const out = await readImage(file, `これは「Pokémon Champions」(ポケモンのシングルバトル) の見せ合い（選出）画面のスクリーンショットです。相手のポケモン6体を、画面の並び順で読み取り、次のJSONだけを返してください（説明文なし）。
-{"opp":[{"name":"ポケモン名(日本語)","from":"text"}],"mine":["自分側のポケモン名"]}
+{"opp":[{"name":"ポケモン名(日本語)","form":"姿・フォルムの表記（「アローラのすがた」など。表示や見た目で分かれば）","from":"text"}],"mine":["自分側のポケモン名"]}
 名前が文字で表示されていれば from は "text"。名前の表示がなく姿やアイコンから判断した場合は from を "look" にしてください。判断できないものは name を null に。推測で6体に揃えないでください。`);
   if (!out || !Array.isArray(out.opp)) { if (out) toast("相手のポケモンを読み取れませんでした", true); return; }
-  const rows = out.opp.slice(0, 6).map((o) => (typeof o === "string" ? { name: o, from: "text" } : o || {})).map((o) => ({ raw: unk(o.name), id: spId(unk(o.name)), look: o.from === "look" }));
+  const rows = out.opp.slice(0, 6).map((o) => (typeof o === "string" ? { name: o, from: "text" } : o || {})).map((o) => { const p = pickForm(o.name, { form: o.form }); return { raw: unk(o.name), id: p.id, look: o.from === "look", forms: p.id && !unk(o.form) && G.species.filter((x) => x.num === N.sp[p.id].num && !x.mega).length > 1 }; });
   while (rows.length < 6) rows.push({ raw: null, id: null, look: false });
   openSheet(`<h2>相手の6体（読み取り結果）</h2><p class="sub"><b>未確定</b>です。違っていれば直してから反映してください。${rows.some((r) => r.look) ? "「姿から判断」の欄は名前が画面に出ていなかったため、見た目からの<b>推定</b>です。" : ""}</p>
-    <div class="row">${rows.map((r, i) => `<div style="flex:1 1 45%"><label for="pv${i}">${i + 1}${r.look ? '（<span style="color:var(--mid)">姿から判断</span>）' : ""}${r.raw && !r.id ? '（<span style="color:var(--bad)">辞書と一致しません</span>）' : ""}</label><input id="pv${i}" data-sg="species" autocomplete="off" value="${esc(r.id ? spName(r.id) : r.raw || "")}"></div>`).join("")}</div>
+    <div class="row">${rows.map((r, i) => `<div style="flex:1 1 45%"><label for="pv${i}">${i + 1}${r.look ? '（<span style="color:var(--mid)">姿から判断</span>）' : ""}${r.raw && !r.id ? '（<span style="color:var(--bad)">辞書と一致しません</span>）' : ""}${r.forms ? '（<span style="color:var(--mid)">別の姿あり・確認</span>）' : ""}</label><input id="pv${i}" data-sg="species" autocomplete="off" value="${esc(r.id ? spName(r.id) : r.raw || "")}"></div>`).join("")}</div>
     <div class="row" style="margin-top:14px"><button class="ghost" id="pv-x">閉じる</button><button class="pri" id="pv-go">反映</button></div>`);
   $("#pv-x").onclick = closeSheet;
   $("#pv-go").onclick = () => {

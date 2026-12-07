@@ -67,7 +67,7 @@ Showdown のデータ（技・特性・持ち物・ポケモン・合法リス�
 ### テスト
 
 ```bash
-python -m pytest -q        # 793件（約2分）
+python -m pytest -q        # 794件（約2分）
 ```
 
 ## 使い方の流れ
