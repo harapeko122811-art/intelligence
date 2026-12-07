@@ -77,8 +77,8 @@ def species_detail(gd: GameData, conn: Optional[sqlite3.Connection], sid: str, s
     out = {
         "row": species_row(gd, sid),
         "weightkg": sp.weightkg,
-        "stats_range": {"無振り（性格補正なし）": calc_stats(sp.base_stats, {}, "Hardy"),
-                        "全能力SP32（性格補正なし・参考）": calc_stats(sp.base_stats, {k: 32 for k in sp.base_stats}, "Hardy", validate=False)},
+        "stats_range": {"無振り（性格補正なし）": calc_stats(sp.base_stats, {}, "hardy"),
+                        "全能力SP32（性格補正なし・参考）": calc_stats(sp.base_stats, {k: 32 for k in sp.base_stats}, "hardy", validate=False)},
         "speed_tiers": speed_tiers(sp.base_stats["spe"]),
         "defense": prof,
         "moves": [move_row(m) for m in moves if m.is_legal],
@@ -98,7 +98,7 @@ def species_detail(gd: GameData, conn: Optional[sqlite3.Connection], sid: str, s
 def move_row(m) -> dict:
     return {"id": m.id, "技": m.name, "英名": m.name_en, "タイプ": ta.ja(m.type),
             "分類": {"Physical": "物理", "Special": "特殊", "Status": "変化"}[m.category],
-            "威力": m.power or "-", "命中": m.accuracy if m.accuracy else "必中", "PP": m.pp,
+            "威力": m.power or None, "命中": str(m.accuracy) if m.accuracy else "必中", "PP": m.pp,
             "優先度": m.priority, "接触": "○" if m.contact else "",
             "チャンピオンズ変更": changes(m.champions_changed),
             "説明": m.short_desc_en or ""}

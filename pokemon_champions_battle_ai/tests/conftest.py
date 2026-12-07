@@ -23,3 +23,27 @@ def conn():
     c = connect()
     yield c
     c.close()
+
+
+@pytest.fixture(scope="session")
+def snap(conn):
+    from pcbi import meta_analyzer as ma
+    return ma.latest_snapshot(conn)
+
+
+@pytest.fixture(scope="session")
+def mkset(gd, conn, snap):
+    """Most likely usage-based set of a species (deterministic for a given DB)."""
+    from pcbi import meta_analyzer as ma
+    from pcbi.models import PokemonSet
+
+    def mk(sid):
+        x = ma.likely_sets(conn, gd, snap.id, sid, 1)[0]
+        return PokemonSet(sid, x.ability, x.item, x.nature, dict(x.sp), list(x.moves))
+    return mk
+
+
+@pytest.fixture(scope="session")
+def pred(gd):
+    from pcbi.battle_predictor import Predictor
+    return Predictor(gd)

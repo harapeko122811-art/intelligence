@@ -803,8 +803,8 @@ def _speed_range(gd, op_m: MonState, pred, st, b_cond) -> dict:
         if len(cands) == 1 and cands[0] in gd.species:
             sid = cands[0]
     base = gd.species[sid].base_stats["spe"]
-    lo = calc_stat("spe", base, 0, "Brave")
-    hi = calc_stat("spe", base, 32, "Timid")
+    lo = calc_stat("spe", base, 0, "brave")
+    hi = calc_stat("spe", base, 32, "timid")
     stage = (b_cond[0] and dict(b_cond[0]).get("spe", 0)) if b_cond else 0
     from .stat_calculator import apply_stage
     lo, hi = apply_stage(lo, stage), apply_stage(hi, stage)

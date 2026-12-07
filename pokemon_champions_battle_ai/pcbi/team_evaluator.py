@@ -263,3 +263,40 @@ def evaluate_team(gd: GameData, conn: Optional[sqlite3.Connection], team: list[P
     if len(set(prio)) >= 2:
         strengths.append("複数の先制技を持つ")
     return TeamReport([m for m in info], scores, total, type_rows, issues, strengths, threats, answers, details)
+
+
+# ------------------------------------------------------------------------------ variant comparison
+def compare_variants(gd: GameData, conn: Optional[sqlite3.Connection], variants: list[tuple[str, PokemonSet]],
+                     predictor: Optional[Predictor] = None, snap_id: Optional[int] = None,
+                     n_threats: int = 20) -> dict:
+    """Compare alternative sets of one Pokémon (moves / item / SP / nature) against the top
+    ``n_threats`` of the metagame. Score = rank-weighted mean P(win 1v1) (damage race model).
+    Returns {"rows": [...], "per_threat": {label: {threat: p}}, "threats": [names]}."""
+    predictor = predictor or Predictor(gd)
+    if snap_id is None and conn is not None:
+        s = ma.latest_snapshot(conn)
+        snap_id = s.id if s else None
+    threats = []
+    for r in ma.ranking(conn, snap_id, n_threats):
+        c = ma.likely_sets(conn, gd, snap_id, r["species_id"], 1)
+        if c:
+            x = c[0]
+            threats.append((gd.species[r["species_id"]].name,
+                            PokemonSet(r["species_id"], x.ability, x.item, x.nature, x.sp, x.moves),
+                            ma.rank_weight(r["rank"])))
+    tw = sum(w for _, _, w in threats) or 1
+    rows, per = [], {}
+    for label, s in variants:
+        ps = {n: predictor.duel(s, t).p_win for n, t, _ in threats}
+        score = sum(ps[n] * w for n, _, w in threats) / tw
+        m = predictor.mon(s)
+        rows.append({"案": label, "対環境スコア": round(score, 4),
+                     "有利(≥65%)": sum(1 for v in ps.values() if v >= 0.65),
+                     "不利(<35%)": sum(1 for v in ps.values() if v < 0.35),
+                     "実数値": "-".join(str(m.stats[k]) for k in ("hp", "atk", "def", "spa", "spd", "spe")),
+                     "持ち物": gd.items[s.item].name if s.item in gd.items else "-",
+                     "技": " / ".join(gd.moves[x].name for x in s.moves if x in gd.moves)})
+        per[label] = ps
+    rows.sort(key=lambda r: -r["対環境スコア"])
+    return {"rows": rows, "per_threat": per, "threats": [n for n, _, _ in threats],
+            "note": "1対1ダメージレース推定（変化技・交代は未考慮）。使用率上位の代表的な型が相手。"}
