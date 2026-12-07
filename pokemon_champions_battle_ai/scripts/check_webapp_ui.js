@@ -12,6 +12,18 @@ const URL = process.argv[2] || "http://127.0.0.1:8765/";
   const ctx = await browser.newContext({ ...devices["iPhone 13"] });
   await ctx.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
   await ctx.addInitScript(() => { window.PCBI_TEST_API = "/api"; new MutationObserver(() => { for (const n of document.querySelectorAll("[role=alert]")) if (!n.dataset.seen) { n.dataset.seen = 1; console.log("TOAST " + n.textContent); } }).observe(document, { childList: true, subtree: true }); });
+  // stand-in for the image-reading capability: canned answers chosen by the prompt, so the confirm-and-apply flows run here
+  await ctx.addInitScript(() => {
+    const A = {
+      team: { mons: [{ species: "ガブリアス", item: "こだわりスカーフ", ability: "さめはだ", nature: "ようき", moves: ["じしん", "げきりん", "ほのおのキバ", "がんせきふうじ"], sp: null },
+        { species: "かいりゅー", item: null, ability: null, nature: null, moves: ["しんそく"], sp: null }, { species: "ナゾノモノ", item: null, moves: [] }] },
+      preview: { opp: [{ name: "ぼーまんだ", from: "text" }, { name: "マスカーニャ", from: "text" }, { name: "カバルドン", from: "look" }, { name: "ラティアス", from: "text" }, { name: "カイリュー", from: "text" }, { name: "ミミッキュ", from: "text" }] },
+      battle: { opp_species: null, opp_hp_pct: 55, opp_status: null, my_species: null, my_hp: null, my_status: null, weather: "すなあらし", terrain: null, opp_move: null, messages: ["すなあらしが ふきはじめた！"] },
+    };
+    const f = async (prompt) => ({ text: "```json\n" + JSON.stringify(prompt.includes("見せ合い（選出）画面") ? A.preview : prompt.includes("パーティ・ボックス") ? A.team : A.battle) + "\n```" });
+    f.limits = async () => ({ images: true });
+    window.claude = { use: async (n) => (n === "sample" ? f : null) };
+  });
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push("pageerror: " + e.stack));
@@ -22,6 +34,21 @@ const URL = process.argv[2] || "http://127.0.0.1:8765/";
   const idle = async (to = 120000) => { await page.waitForFunction(() => !document.querySelector("#busy.on"), null, { timeout: to }); };
 
   await step("boot", async () => { await page.goto(URL); await page.waitForSelector("#boot", { state: "detached", timeout: 30000 }); await page.screenshot({ path: `${OUT}/01-team-empty.png` }); });
+  const PNG = { name: "shot.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64") };
+  const pasteImage = (sel) => page.evaluate(async (sel) => {
+    const b = await (await fetch("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")).blob();
+    const dt = new DataTransfer(); dt.items.add(new File([b], "p.png", { type: "image/png" }));
+    document.querySelector(sel).dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, sel);
+  await step("shot-team", async () => {
+    await page.waitForSelector("#shot-team:not([hidden])");
+    await page.setInputFiles("#shot-team input[type=file]", PNG);
+    await page.waitForSelector("#tr-go"); await page.screenshot({ path: `${OUT}/01b-shot-team.png` }); await page.locator("#tr-go").scrollIntoViewIfNeeded(); await page.screenshot({ path: `${OUT}/01c-shot-team-end.png` });
+    const n = await page.$$eval(".tr-ok", (c) => c.map((x) => (x.disabled ? "d" : x.checked ? "y" : "n")).join(""));
+    if (n !== "yyd") throw new Error("team checkboxes " + n);
+    await page.click("#tr-go"); await page.waitForSelector('.slot[data-i="1"] >> text=カイリュー');
+    if (!(await page.textContent('.slot[data-i="0"]')).includes("こだわりスカーフ")) throw new Error("item not applied");
+  });
   FX.team = await page.evaluate(async () => Promise.all(["golisopod", "garchomp", "heatran", "latios", "rillaboom"].map(async (x) =>
     (await (await fetch("/api", { method: "POST", body: JSON.stringify({ name: "likely_set", args: [x, {}] }) })).json()).result)));
   await step("import", async () => {
@@ -70,8 +97,13 @@ const URL = process.argv[2] || "http://127.0.0.1:8765/";
   });
   await step("selection", async () => {
     await page.click('#tabs a[data-tab="sel"]');
-    for (let i = 0; i < 6; i++) await page.fill("#o" + i, FX.opp[i]);
-    await page.dispatchEvent("#o5", "change");
+    await page.waitForSelector("#shot-sel:not([hidden])");
+    await pasteImage("#shot-sel .shot-paste"); await page.waitForSelector("#pv-go");
+    if ((await page.inputValue("#pv0")) !== "ボーマンダ") throw new Error("lenient name lookup");
+    await page.screenshot({ path: `${OUT}/04a-shot-preview.png` });
+    await page.click("#pv-go");
+    const got = await page.evaluate(() => [0, 1, 2, 3, 4, 5].map((i) => document.querySelector("#o" + i).value));
+    if (got.join() !== FX.opp.join()) throw new Error("preview applied " + got.join());
     await page.click("#o-go"); await idle(); await page.waitForSelector(".rec"); await noErrToast();
     await page.screenshot({ path: `${OUT}/04-selection.png`, fullPage: true });
   });
@@ -96,6 +128,11 @@ const URL = process.argv[2] || "http://127.0.0.1:8765/";
     await page.fill("#r-op", "じしん"); await page.click("text=運の要素（あれば）"); await page.check('.r-ev[value="crit_received"]');
     await page.click("#b-turn"); await idle(); await page.waitForSelector("h2 >> text=ターン 2"); await noErrToast();
     await page.click('[data-edit="opp"]'); await page.fill("#e-new", "カイリュー"); await page.click("#e-ok"); await page.waitForSelector("text=カイリュー"); await noErrToast();
+  });
+  await step("shot-battle", async () => {
+    await page.setInputFiles("#shot-battle input[type=file]", PNG); await page.waitForSelector("#sh-ok");
+    await page.screenshot({ path: `${OUT}/05b-shot-battle.png` });
+    await page.click("#sh-ok"); await page.waitForSelector("text=55%"); await page.waitForSelector("text=すなあらし"); await noErrToast();
   });
   await step("battle-finish", async () => {
     await page.click("#b-end"); await page.selectOption("#x-res", "loss"); await page.click("#x-ok"); await idle();

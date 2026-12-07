@@ -205,21 +205,30 @@ const Store = {
 };
 
 // ------------------------------------------------------------------ name lookups
-const N = { sp: {}, spBy: new Map(), item: {}, itemBy: new Map(), moveBy: new Map(), abilBy: new Map(), nat: {}, learn: {} };
+const N = { sp: {}, spBy: new Map(), item: {}, itemBy: new Map(), moveBy: new Map(), abilBy: new Map(), nat: {}, natBy: new Map(), learn: {} };
 function indexMeta() {
   for (const s of G.species) { N.sp[s.id] = s; N.spBy.set(s.name, s.id); if (s.en) N.spBy.set(s.en.toLowerCase(), s.id); N.spBy.set(s.id, s.id); }
   for (const i of G.items) { N.item[i.id] = i; N.itemBy.set(i.name, i.id); if (i.en) N.itemBy.set(i.en.toLowerCase(), i.id); N.itemBy.set(i.id, i.id); }
   for (const [id, m] of Object.entries(G.moves)) { N.moveBy.set(m.name, id); if (m.en) N.moveBy.set(m.en.toLowerCase(), id); N.moveBy.set(id, id); }
   for (const [id, a] of Object.entries(G.abilities)) { N.abilBy.set(a, id); N.abilBy.set(id, id); }
-  for (const n of G.natures) N.nat[n.id] = n;
+  for (const n of G.natures) { N.nat[n.id] = n; N.natBy.set(n.name, n.id); N.natBy.set(n.id, n.id); }
   const dl = (id, opts) => { const d = document.createElement("datalist"); d.id = id; d.innerHTML = opts.map((o) => `<option value="${esc(o)}">`).join(""); document.body.appendChild(d); };
   dl("dl-species", G.species.filter((s) => !s.mega).sort((a, b) => (a.rank || 999) - (b.rank || 999)).map((s) => s.name));
   dl("dl-items", G.items.filter((i) => i.legal).map((i) => i.name));
   dl("dl-moves", Object.values(G.moves).filter((m) => m.legal).map((m) => m.name).sort());
 }
-const spId = (t) => (t ? N.spBy.get(String(t).trim()) || N.spBy.get(String(t).trim().toLowerCase()) || null : null);
-const itemId = (t) => (t ? N.itemBy.get(String(t).trim()) || N.itemBy.get(String(t).trim().toLowerCase()) || null : null);
-const moveId = (t) => (t ? N.moveBy.get(String(t).trim()) || N.moveBy.get(String(t).trim().toLowerCase()) || null : null);
+// exact name first, then the same name ignoring katakana/hiragana, full/half width, case and spaces
+function lookup(map, t) {
+  if (t == null || t === "") return null; const x = String(t).trim();
+  const d = map.get(x) || map.get(x.toLowerCase()); if (d) return d;
+  if (!map.loose) { map.loose = new Map(); for (const [n, id] of map) if (!map.loose.has(kana(n))) map.loose.set(kana(n), id); }
+  return map.loose.get(kana(x)) || null;
+}
+const spId = (t) => lookup(N.spBy, t);
+const itemId = (t) => lookup(N.itemBy, t);
+const moveId = (t) => lookup(N.moveBy, t);
+const abilId = (t) => lookup(N.abilBy, t);
+const natId = (t) => lookup(N.natBy, t);
 const spName = (id) => (N.sp[id] ? N.sp[id].name : id || "");
 const itemName = (id) => (N.item[id] ? N.item[id].name : id || "");
 const moveName = (id) => (G.moves[id] ? G.moves[id].name : id || "");
@@ -425,6 +434,7 @@ function pageTeam() {
     <div class="card"><div class="row"><div><label for="style">構築の方針</label><select id="style">${Object.entries(STYLES).filter(([k]) => k !== "anti_meta").map(([k, l]) => `<option value="${k}"${S.style === k ? " selected" : ""}>${l}</option>`).join("")}</select></div></div>
       <div class="row" style="margin-top:8px"><button id="b-check">ルール確認</button><button class="pri" id="b-eval">評価する</button></div>
       <div id="t-out"></div></div>
+    ${shotBox("shot-team", "パーティ・ボックス・ポケモン詳細のスクショから登録できます（読み取り結果は確認してから反映）")}
     <div class="card"><h3 style="margin-top:0">自動構築</h3><p class="muted">使用率上位の型の中から、方針・軸に合う6体を組みます（約10〜40秒）。</p><button id="b-build">条件を指定して組む</button></div>
     <div class="card" id="cmp"></div>
     <div class="card"><h3 style="margin-top:0">保存した構築</h3><div class="row"><div><label for="t-name">名前</label><input id="t-name" placeholder="例: 対面構築 v2"></div><button id="b-tsave" style="flex:0 0 auto;align-self:flex-end">保存</button></div><div id="t-list" class="muted" style="margin-top:8px">読み込み中…</div>
@@ -463,6 +473,7 @@ function pageTeam() {
     catch (e) { toast("読み込めない形式です", true); }
   };
   loadTeams();
+  bindShot("shot-team", readTeamShot);
 }
 async function loadTeams() {
   const list = await Store.list("team_"); const el = $("#t-list"); if (!el) return;
@@ -520,6 +531,7 @@ function pageSel() {
   v.innerHTML = `<h2>選出</h2><p class="sub">相手の6体を入れると、自分の3体の組み合わせ20通りと先発を比べます。</p>
   ${my.length < 3 ? '<div class="warn">先に「構築」で3体以上登録してください。</div>' : ""}
   <div class="grid2"><div class="card"><h3 style="margin-top:0">相手の6体（見せ合い）</h3><div class="row">${S.opp6.map((o, i) => `<div style="flex:1 1 45%"><label for="o${i}">${i + 1}</label><input id="o${i}" data-sg="species" autocomplete="off" value="${esc(o ? spName(o) : "")}"></div>`).join("")}</div>
+    ${shotBox("shot-sel", "見せ合い画面のスクショから相手の6体を入れられます")}
     <div class="row" style="margin-top:10px"><button class="ghost" id="o-clear">クリア</button><button class="pri" id="o-go"${my.length < 3 ? " disabled" : ""}>選出を分析</button></div><p class="muted">約5〜20秒。相手の型は使用率データからの推定です。</p></div>
   <div id="sel-out">${S.sel ? selHtml(S.sel) : ""}</div></div>`;
   const read = () => S.opp6.map((_, i) => spId($("#o" + i).value));
@@ -533,6 +545,7 @@ function pageSel() {
     S.sel = { ...r, opp, team: my }; save(); if (S.tab === "sel") pageSel();
   };
   bindSel();
+  bindShot("shot-sel", (f) => readPreviewShot(f, (ids) => { S.opp6 = ids; S.sel = null; save(); if (S.tab === "sel") pageSel(); }));
 }
 function selHtml(r) {
   const t = r.trios[0];
@@ -565,6 +578,7 @@ function battleSetup() {
   ${my.length < 3 ? '<div class="warn">先に「構築」で3体以上登録してください。</div>' : ""}
   <div class="grid2"><div class="card"><h3 style="margin-top:0">自分の選出（1番目が先発）</h3><div class="row">${[0, 1, 2].map((i) => `<div><label for="p${i}">${i ? i + 1 + "体目" : "先発"}</label><select id="p${i}">${opts(picks[i])}</select></div>`).join("")}</div></div>
   <div class="card"><h3 style="margin-top:0">相手の6体</h3><div class="row">${[0, 1, 2, 3, 4, 5].map((i) => `<div style="flex:1 1 45%"><label for="q${i}">${i + 1}</label><input id="q${i}" data-sg="species" autocomplete="off" value="${esc(opp[i] ? spName(opp[i]) : "")}"></div>`).join("")}</div>
+    ${shotBox("shot-start", "見せ合い画面のスクショから相手の6体を入れられます")}
     <div class="row" style="margin-top:8px"><div><label for="q-lead">相手の先発</label><input id="q-lead" data-sg="species" autocomplete="off" placeholder="わかったら入力"></div></div></div></div>
   <div class="row"><button class="pri" id="b-start"${my.length < 3 ? " disabled" : ""}>対戦を開始</button></div>
   ${pend.store ? '<p class="muted">選出分析の結果を記録に添えます（振り返りで選出の判断も評価）。</p>' : ""}`;
@@ -579,6 +593,7 @@ function battleSetup() {
     const st = await run("対戦を準備中", "battle_start", pickSets, ids, lead); if (!st) return;
     S.battle = { state: st, store: pend.store || null, analysis: null, started: new Date().toISOString() }; S.pending = null; save(); if (S.tab === "battle") battleView();
   };
+  bindShot("shot-start", (f) => readPreviewShot(f, (ids) => { ids.forEach((id, i) => { const el = $("#q" + i); if (el) el.value = id ? spName(id) : ""; }); }));
 }
 function mon(side) { const s = S.battle.state[side]; return s.active == null ? null : s.team[s.active]; }
 function battleView() {
@@ -595,8 +610,8 @@ function battleView() {
   view().innerHTML = `<div class="row"><h2 style="flex:3 1 auto">ターン ${st.turn}</h2><button class="ghost" id="b-end" style="flex:0 0 auto">対戦終了</button></div>
   <p class="sub">${fieldLine(st) || "場の状態: 特になし"} <button class="ghost" id="b-field" style="min-height:32px;padding:0 10px">場を編集</button></p>
   <div class="grid2"><div>${card(op, "opp")}${card(me, "me")}
-    <div class="row"><button class="pri" id="b-analyze">局面を分析</button><button id="b-shot" hidden>スクショから入力</button></div>
-    <input type="file" id="shot-file" accept="image/*" hidden>
+    <div class="row"><button class="pri" id="b-analyze">局面を分析</button></div>
+    ${shotBox("shot-battle", "対戦画面のスクショから、場のポケモン・HP・状態異常・天候などを読み取れます")}
     <p class="muted">分析は10〜60秒ほどかかります（端末の性能による）。</p>
     <div class="card"><h3 style="margin-top:0">このターンの行動を記録</h3><div class="row"><div><label for="r-my">自分の行動</label><select id="r-my">${actionOptions()}</select></div><div><label for="r-op">相手の行動（技名や「交代」）</label><input id="r-op" data-sg="moves" data-sid="${esc(op ? op.species : "")}" autocomplete="off"></div></div>
       <details style="margin-top:6px"><summary>運の要素（あれば）</summary><div class="row">${Object.entries(EVENTS).map(([k, l]) => `<label style="display:flex;gap:6px;align-items:center;flex:1 1 45%;color:var(--ink);font-size:14px"><input type="checkbox" value="${k}" class="r-ev">${esc(l)}</label>`).join("")}</div></details>
@@ -619,15 +634,7 @@ function battleView() {
     if (S.battle !== B) return; B.state = ns; B.analysis = null; save(); if (S.tab === "battle") battleView(); toast(`ターン${ns.turn - 1}を記録しました`);
   };
   $("#b-end").onclick = finishBattle;
-  Store.ready.then(async () => {
-    const c = window.claude && window.claude.use ? await window.claude.use("sample") : null;
-    if (!c || !$("#b-shot")) return;
-    let ok = true; try { const lim = c.limits ? await c.limits() : { images: true }; ok = !!lim.images; } catch (e) { ok = true; }
-    if (!ok) return;
-    $("#b-shot").hidden = false;
-    $("#b-shot").onclick = () => $("#shot-file").click();
-    $("#shot-file").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) readShot(c, f); };
-  });
+  bindShot("shot-battle", readShot);
 }
 function fieldLine(st) {
   const p = [];
@@ -762,8 +769,8 @@ async function finishBattle() {
     if (await Store.put("battle_" + Date.now(), rec)) { S.battle = null; save(); closeSheet(); S.more = "hist"; S.openReview = rec; go("more"); }
   };
 }
-async function readShot(sample, file) {
-  const blob = await shrink(file);
+async function readShot(file) {
+  if (!S.battle) return;
   const st = S.battle.state; const me = mon("me"), op = mon("opp");
   const prompt = `これは「Pokémon Champions」(ポケモンのシングルバトル) の対戦画面のスクリーンショットです。画面に実際に表示されている情報だけを読み取り、次のJSONだけを返してください（説明文なし）。読めない・表示されていない項目は null にしてください。推測で埋めないでください。
 {"opp_species": "相手の場のポケモン名(日本語)", "opp_hp_pct": 相手のHPバーの残り割合0-100, "opp_status": "やけど/まひ/どく/もうどく/ねむり/こおり または null",
@@ -771,12 +778,8 @@ async function readShot(sample, file) {
  "weather": "にほんばれ/あめ/すなあらし/ゆき または null", "terrain": "エレキフィールド/グラスフィールド/サイコフィールド/ミストフィールド または null",
  "opp_move": "メッセージ欄に出ている相手の技名 または null", "messages": ["画面のメッセージ文"]}
 参考: 自分の選出は ${st.me.team.map((m) => spName(m.species)).join("、")}、相手の見せ合いは ${(st.opp_preview || []).map(spName).join("、")}、現在の場は 自分=${me ? spName(me.species) : "-"} 相手=${op ? spName(op.species) : "-"}。`;
-  let out;
-  busyN++; $("#busy").classList.add("on"); $("#busymsg").textContent = "画像を読み取り中…";
-  try { const r = await sample(prompt, { images: [blob] }); out = parseJson(r.text); }
-  catch (e) { toast(e.code === "not_granted" ? "画像読み取りが許可されていません" : e.code === "rate_limited" ? "混み合っています。少し待ってから試してください" : "読み取りに失敗しました: " + (e.message || e), true); return; }
-  finally { busyN = 0; $("#busy").classList.remove("on"); }
-  if (!out) { toast("読み取り結果を解釈できませんでした", true); return; }
+  const out = await readImage(file, prompt);
+  if (!out || !S.battle) return;
   const rev = (k) => Object.entries(k).reduce((a, [x, y]) => ((a[y] = x), a), {});
   const stR = rev(STATUS), wR = rev(WEATHER), tR = rev(TERRAIN);
   const items = [
@@ -790,8 +793,8 @@ async function readShot(sample, file) {
     ["terrain", "フィールド", out.terrain, out.terrain && tR[out.terrain] ? out.terrain : null],
     ["opp_move", "相手の技", out.opp_move, moveId(out.opp_move) ? moveName(moveId(out.opp_move)) : null],
   ].filter((x) => x[2] != null && x[2] !== "");
-  openSheet(`<h2>読み取り結果の確認</h2><p class="sub">すべて<b>未確定</b>です。正しい項目だけチェックを残し、必要なら修正してから反映してください。</p>
-  ${items.length ? items.map(([k, l, raw, val]) => `<div class="row" style="margin:6px 0"><label style="flex:0 0 auto;display:flex;align-items:center"><input type="checkbox" class="sh-ok" data-k="${k}"${val != null ? "" : ""} aria-label="${esc(l)}を反映"></label><div style="flex:3 1 200px"><label for="sh-${k}">${esc(l)}${val == null ? '（<span style="color:var(--bad)">辞書と一致しません</span>）' : ""}</label><input id="sh-${k}" value="${esc(val ?? raw)}"></div></div>`).join("") : '<div class="warn">読み取れた項目がありません。</div>'}
+  openSheet(`<h2>読み取り結果の確認</h2><p class="sub">すべて<b>未確定</b>です。辞書と一致した項目にはチェックを入れてあります。違う項目はチェックを外すか直してから反映してください。</p>
+  ${items.length ? items.map(([k, l, raw, val]) => `<div class="row" style="margin:6px 0"><label style="flex:0 0 auto;display:flex;align-items:center"><input type="checkbox" class="sh-ok" data-k="${k}"${val != null ? " checked" : ""} aria-label="${esc(l)}を反映"></label><div style="flex:3 1 200px"><label for="sh-${k}">${esc(l)}${val == null ? '（<span style="color:var(--bad)">辞書と一致しません</span>）' : ""}</label><input id="sh-${k}" value="${esc(val ?? raw)}"></div></div>`).join("") : '<div class="warn">読み取れた項目がありません。</div>'}
   ${(out.messages || []).length ? `<details><summary>読み取ったメッセージ</summary>${out.messages.map((m) => `<div class="muted">${esc(m)}</div>`).join("")}</details>` : ""}
   <div class="row" style="margin-top:14px"><button class="ghost" id="sh-x">閉じる</button><button class="pri" id="sh-ok">チェックした項目を反映</button></div>`);
   $("#sh-x").onclick = closeSheet;
@@ -821,6 +824,134 @@ async function shrink(file) {
     c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
     return await new Promise((r) => c.toBlob((b) => r(b || file), "image/jpeg", 0.88));
   } catch (e) { return file; }
+}
+
+// ------------------------------------------------------------------ screenshot input (pick a file, or paste)
+// Reading needs the "sample" capability with images. Every value read is shown for confirmation before it is used.
+const SHOT = { sample: undefined, active: null };
+async function shotSample() {
+  if (SHOT.sample !== undefined) return SHOT.sample;
+  let c = null;
+  try { c = window.claude && window.claude.use ? await window.claude.use("sample") : null; } catch (e) { c = null; }
+  if (c && c.limits) { try { const lim = await c.limits(); if (!lim.images) c = null; } catch (e) { /* assume images are allowed */ } }
+  return (SHOT.sample = c);
+}
+function shotBox(id, title) {
+  return `<div class="shot" id="${id}" hidden><div class="muted" style="margin-bottom:6px">${esc(title)}</div>
+    <div class="row"><button type="button" data-shot="pick">画像を選ぶ</button><button type="button" data-shot="clip">貼り付け</button></div>
+    <div class="shot-paste" contenteditable="true" inputmode="none" role="textbox" aria-label="スクリーンショットの貼り付け欄">コピーしたスクショは、ここを長押し →「ペースト」でも入れられます</div>
+    <input type="file" accept="image/*" hidden></div>`;
+}
+const clipImage = (dt) => { for (const it of (dt && dt.items) || []) if (it.kind === "file" && it.type.startsWith("image/")) return it.getAsFile(); return null; };
+// Shows the box once reading is available and routes picked, pasted or clipboard images to handler(file).
+async function bindShot(id, handler) {
+  const c = await shotSample(); const box = $("#" + id);
+  if (!c || !box || !box.isConnected) return;
+  box.hidden = false; SHOT.active = { box, handler };
+  const file = $("input[type=file]", box), area = $(".shot-paste", box), text = area.textContent;
+  $('[data-shot="pick"]', box).onclick = () => file.click();
+  file.onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) handler(f); };
+  $('[data-shot="clip"]', box).onclick = async () => {
+    try {
+      for (const it of await navigator.clipboard.read()) { const t = it.types.find((x) => x.startsWith("image/")); if (t) { handler(await it.getType(t)); return; } }
+      toast("クリップボードに画像がありません。スクショを撮って「コピー」してから押してください", true);
+    } catch (e) { toast("この画面では直接読めませんでした。下の欄を長押し →「ペースト」で入れてください", true); area.focus(); }
+  };
+  area.addEventListener("paste", (e) => { e.preventDefault(); e.stopPropagation(); const f = clipImage(e.clipboardData); if (f) handler(f); else toast("画像ではないようです", true); });
+  area.addEventListener("input", () => { area.textContent = text; }); // never keeps typed text or pasted HTML
+}
+// Pasting anywhere outside a text field (a computer's Ctrl+V / ⌘V) goes to the box on the current screen.
+document.addEventListener("paste", (e) => {
+  const t = e.target; if (t && (t.closest("input, textarea, [contenteditable]"))) return;
+  const a = SHOT.active; if (!a || !a.box.isConnected || a.box.hidden) return;
+  const f = clipImage(e.clipboardData); if (f) { e.preventDefault(); a.handler(f); }
+});
+// Sends one image with a prompt and returns the parsed JSON, or null after telling the user why.
+async function readImage(file, prompt) {
+  const sample = await shotSample(); if (!sample) { toast("この環境では画像を読み取れません", true); return null; }
+  const blob = await shrink(file);
+  busyN++; $("#busy").classList.add("on"); $("#busymsg").textContent = "画像を読み取り中…";
+  try { const r = await sample(prompt, { images: [blob] }); const out = parseJson(r && r.text); if (!out) toast("読み取り結果を解釈できませんでした", true); return out; }
+  catch (e) { toast(e.code === "not_granted" ? "画像読み取りが許可されていません" : e.code === "rate_limited" ? "混み合っています。少し待ってから試してください" : "読み取りに失敗しました: " + (e.message || e), true); return null; }
+  finally { busyN = 0; $("#busy").classList.remove("on"); }
+}
+const unk = (v) => (v == null || v === "" || v === "null" ? null : v);
+
+// 構築: party / box / summary screens -> up to 6 sets
+async function readTeamShot(file) {
+  const out = await readImage(file, `これは「Pokémon Champions」(ポケモンのシングルバトル) のスクリーンショットです（パーティ・ボックス・ポケモンの詳細などの画面）。画面に実際に表示されている自分のポケモンの情報だけを読み取り、次のJSONだけを返してください（説明文なし）。
+表示されていない・読めない項目は null にしてください。推測で埋めないでください。名前は画面の表記（日本語）のまま書いてください。
+{"mons":[{"species":"ポケモン名","item":"持ち物","ability":"特性","nature":"性格","moves":["技名"],"sp":{"hp":数値,"atk":数値,"def":数値,"spa":数値,"spd":数値,"spe":数値},"level":数値}]}
+mons は画面の並び順で最大6体。sp は能力ポイント（各0〜32）が表示されている場合だけ、表示されていなければ null。`);
+  if (!out || !Array.isArray(out.mons)) { if (out) toast("ポケモンを読み取れませんでした", true); return; }
+  const rows = out.mons.slice(0, 6).map((m) => {
+    const sid = spId(unk(m.species)), s = N.sp[sid];
+    const it = unk(m.item), iid = it ? itemId(it) : null;
+    const ab = unk(m.ability), aid = ab ? abilId(ab) : null;
+    const na = unk(m.nature), nid = na ? natId(na) : null;
+    const mv = (Array.isArray(m.moves) ? m.moves : []).map(unk).filter(Boolean).slice(0, 4);
+    const mids = mv.map((x) => moveId(x));
+    let sp = null;
+    if (m.sp && typeof m.sp === "object") { const v = STAT_KEYS.map((k) => m.sp[k]); if (v.every((x) => Number.isInteger(x) && x >= 0 && x <= 32) && v.reduce((a, b) => a + b, 0) <= 66) sp = Object.fromEntries(STAT_KEYS.map((k, i) => [k, v[i]])); }
+    const note = [];
+    if (it && !iid) note.push(`持ち物「${it}」`); if (ab && !(aid && s && s.abilities.includes(aid))) note.push(`特性「${ab}」`); if (na && !nid) note.push(`性格「${na}」`);
+    mv.forEach((x, i) => { if (!mids[i]) note.push(`技「${x}」`); });
+    const set = sid ? { species: sid, ability: aid && s.abilities.includes(aid) ? aid : null, item: iid, nature: nid, sp, moves: [...new Set(mids.filter(Boolean))] } : null;
+    return { raw: unk(m.species) || "（名前なし）", set, note };
+  });
+  if (!rows.length) { toast("ポケモンを読み取れませんでした", true); return; }
+  const missing = (s) => [!s.ability && "特性", !s.item && "持ち物", !s.nature && "性格", !s.sp && "SP", s.moves.length < 4 && "技"].filter(Boolean);
+  openSheet(`<h2>読み取り結果の確認</h2><p class="sub">画面に表示されていた分だけ読み取りました。<b>未確定</b>なので、確認してから反映してください。辞書と一致しない項目は反映しません。</p>
+    ${rows.map((r, i) => `<div class="card" style="margin:8px 0"><label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-size:16px"><input type="checkbox" class="tr-ok" data-i="${i}"${r.set ? " checked" : " disabled"}><b>${esc(r.set ? spName(r.set.species) : r.raw)}</b>${r.set ? chips(N.sp[r.set.species].types) : ' <span style="color:var(--bad)">名前が辞書と一致しません</span>'}</label>
+      ${r.set ? `<div class="muted">${esc(r.set.ability ? abilName(r.set.ability) : "特性 -")} / ${esc(r.set.item ? itemName(r.set.item) : "持ち物 -")} / ${esc(r.set.nature ? natName(r.set.nature) : "性格 -")}<br>技 ${esc(r.set.moves.map(moveName).join("・") || "-")}<br>${r.set.sp ? esc(spLine(r.set.sp)) : "SP -"}</div>
+        ${missing(r.set).length ? `<div class="muted">読み取れなかった項目: ${esc(missing(r.set).join("・"))}</div>` : ""}` : ""}
+      ${r.note.length ? `<div class="warn">辞書と一致せず反映しない: ${esc(r.note.join("、"))}</div>` : ""}</div>`).join("")}
+    <label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-size:15px;margin:10px 0"><input type="checkbox" id="tr-fill"><span>読み取れなかった項目を使用率上位の型で補う（<b>推定</b>）</span></label>
+    <div class="row"><div><label for="tr-where">入れる場所</label><select id="tr-where"><option value="empty">空いている枠に追加</option><option value="replace">今のパーティと置き換え</option></select></div></div>
+    <div class="row" style="margin-top:14px"><button class="ghost" id="tr-x">閉じる</button><button class="pri" id="tr-go">反映</button></div>`);
+  $("#tr-x").onclick = closeSheet;
+  $("#tr-go").onclick = async () => {
+    const pick = $$(".tr-ok").filter((c) => c.checked).map((c) => rows[+c.dataset.i].set);
+    if (!pick.length) { toast("反映するポケモンを選んでください", true); return; }
+    const fill = $("#tr-fill").checked, sets = [];
+    for (const s0 of pick) {
+      const s = { ...s0, sp: s0.sp || {}, moves: [...s0.moves] };
+      if (fill) {
+        const x = await run("型を推定中", "likely_set", s.species, {});
+        if (x) {
+          if (!s.ability) s.ability = x.ability; if (!s.item) s.item = x.item; if (!s.nature) s.nature = x.nature; if (!s0.sp) s.sp = x.sp || {};
+          for (const m of x.moves || []) if (s.moves.length < 4 && !s.moves.includes(m)) s.moves.push(m);
+        }
+      }
+      if (!s.ability) s.ability = N.sp[s.species].abilities[0]; if (!s.nature) s.nature = "hardy";
+      sets.push(s);
+    }
+    let team;
+    if ($("#tr-where").value === "replace") team = [...sets, ...Array(6).fill(null)].slice(0, 6);
+    else { team = [...S.team]; for (const s of sets) { const i = team.findIndex((x) => !x || !x.species); if (i < 0) break; team[i] = s; } }
+    const placed = team.filter((x) => sets.includes(x)).length;
+    S.team = team; save(); closeSheet(); if (S.tab === "team") pageTeam();
+    toast(`${placed}体を入れました${placed < sets.length ? `（枠が足りず${sets.length - placed}体は入れていません）` : ""}${fill ? "。補った項目は推定です" : ""}。特性・性格が読めなかった場合は仮の値なので、各枠で確認してください`);
+  };
+}
+
+// 選出・対戦開始: team preview -> the opponent's 6
+async function readPreviewShot(file, apply) {
+  const out = await readImage(file, `これは「Pokémon Champions」(ポケモンのシングルバトル) の見せ合い（選出）画面のスクリーンショットです。相手のポケモン6体を、画面の並び順で読み取り、次のJSONだけを返してください（説明文なし）。
+{"opp":[{"name":"ポケモン名(日本語)","from":"text"}],"mine":["自分側のポケモン名"]}
+名前が文字で表示されていれば from は "text"。名前の表示がなく姿やアイコンから判断した場合は from を "look" にしてください。判断できないものは name を null に。推測で6体に揃えないでください。`);
+  if (!out || !Array.isArray(out.opp)) { if (out) toast("相手のポケモンを読み取れませんでした", true); return; }
+  const rows = out.opp.slice(0, 6).map((o) => (typeof o === "string" ? { name: o, from: "text" } : o || {})).map((o) => ({ raw: unk(o.name), id: spId(unk(o.name)), look: o.from === "look" }));
+  while (rows.length < 6) rows.push({ raw: null, id: null, look: false });
+  openSheet(`<h2>相手の6体（読み取り結果）</h2><p class="sub"><b>未確定</b>です。違っていれば直してから反映してください。${rows.some((r) => r.look) ? "「姿から判断」の欄は名前が画面に出ていなかったため、見た目からの<b>推定</b>です。" : ""}</p>
+    <div class="row">${rows.map((r, i) => `<div style="flex:1 1 45%"><label for="pv${i}">${i + 1}${r.look ? '（<span style="color:var(--mid)">姿から判断</span>）' : ""}${r.raw && !r.id ? '（<span style="color:var(--bad)">辞書と一致しません</span>）' : ""}</label><input id="pv${i}" data-sg="species" autocomplete="off" value="${esc(r.id ? spName(r.id) : r.raw || "")}"></div>`).join("")}</div>
+    <div class="row" style="margin-top:14px"><button class="ghost" id="pv-x">閉じる</button><button class="pri" id="pv-go">反映</button></div>`);
+  $("#pv-x").onclick = closeSheet;
+  $("#pv-go").onclick = () => {
+    const txt = rows.map((_, i) => $("#pv" + i).value.trim()), ids = txt.map((t) => spId(t));
+    const bad = txt.filter((t, i) => t && !ids[i]); if (bad.length) { toast("見つからない名前: " + bad.join("、"), true); return; }
+    closeSheet(); apply(ids.map((x) => x || "")); toast("相手の6体を入れました");
+  };
 }
 
 // ------------------------------------------------------------------ ダメ計
