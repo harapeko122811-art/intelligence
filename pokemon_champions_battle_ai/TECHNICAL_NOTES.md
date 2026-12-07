@@ -138,7 +138,8 @@ HP   = 種族値 + SP + 75           （ヌケニンは 1）
 
 ## 12. Web アプリ（webapp / webapi）
 
-- 構成: `index.html`（画面の骨格・スタイル）、`app.js`（画面）、`worker.js`（Pyodide 0.27.7 を CDN から読み込み、`pcbi` を実行）。画面とエンジンは `webapi.call(name, args_json)` の JSON だけでやり取りする。
+- 構成: `index.html`（画面の骨格・スタイル）、`app.js`（画面）、`worker.js`（Pyodide 0.27.7 で `pcbi` を実行）、`pyfiles.js`（下記）。
+- Pyodide の配信: アーティファクトの枠は CDN からのスクリプト読み込みは許すが fetch（connect-src）は遮断するため、CDN 版では `pyodide.asm.wasm` 等が取得できず起動が止まった（実機の起動記録で確認）。そこで Pyodide 本体を `py/` に同梱する。配信できない zip（標準ライブラリ、sqlite3 パッケージ）は中身を JSON（テキスト）と `_sqlite3.wasm` に変換して配り、`pyfiles.js` が Pyodide の fetch を受けてブラウザ内で無圧縮 zip に組み立て直す。sqlite3 の wheel は `pyodide-lock.json` の sha256 と照合してから変換する。画面とエンジンは `webapi.call(name, args_json)` の JSON だけでやり取りする。
 - データ: 配信先（Claude のアーティファクト）は Web 形式のファイルしか配信できないため、DB は `{"schema": [...], "tables": {...}}` の JSON として配り、起動時に `webapi.init_json` が Pyodide 内の SQLite に組み立て直す。テーブルの件数一致は `tests/test_webapi.py` で確認。
 - 使用率詳細は最新の OP.GG、最新の CBD、前シーズン最終の CBD のスナップショットのみ収録（推移・照合に必要な分）。順位表は全スナップショット分を収録。
 - 保存: アーティファクトの `db` 機能で `data/users/<id>/team_* / battle_*` に保存（本人以外は所有者も読めない領域）。使えない環境では localStorage。対戦記録は振り返りに必要な項目（各ターンの行動・運の要素・その時点の分析結果）のみ保存し、局面の全履歴は保存しない。

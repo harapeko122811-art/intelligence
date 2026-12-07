@@ -5,7 +5,8 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pct = (x, d = 0) => (x == null || isNaN(x) ? "-" : (x * 100).toFixed(d) + "%");
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const PYO = "https://cdn.jsdelivr.net/pyodide/v0.27.7/full/";
+// Pyodide 0.27.7 is served from this artifact's own files (py/): the frame blocks fetch() to CDNs.
+const PYO = new URL("py/", location.href).href;
 const KEY = "pcbi.v1";
 const STAT_KEYS = ["hp", "atk", "def", "spa", "spd", "spe"];
 const STAT_JA = { hp: "H", atk: "A", def: "B", spa: "C", spd: "D", spe: "S" };
@@ -100,6 +101,7 @@ async function bootMain(base) {
   BE.mode = "main";
   blog("通常モードで起動を開始");
   onProgress({ label: "Python 実行環境" });
+  window.PCBI_PY.install(PYO, blog);
   if (!window.loadPyodide) await new Promise((res, rej) => { const s = document.createElement("script"); s.src = PYO + "pyodide.js"; s.onload = res; s.onerror = () => rej(new Error("Pyodide を読み込めませんでした（通信を確認してください）")); document.head.appendChild(s); });
   blog("M: pyodide.js 完了 → 実行環境を起動中");
   const py = await window.loadPyodide({ indexURL: PYO, stdout: (t) => blog("py: " + t), stderr: (t) => blog("py err: " + t) });

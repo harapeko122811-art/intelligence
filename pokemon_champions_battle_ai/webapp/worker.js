@@ -28,6 +28,8 @@ async function fetchBytes(url, label) {
 async function boot(indexURL, base) {
   self.postMessage({ progress: { label: "Python 実行環境", got: 0, total: 0 } });
   log("W: pyodide.js を読み込み中");
+  importScripts(base + "pyfiles.js");
+  self.PCBI_PY.install(indexURL, log);
   importScripts(indexURL + "pyodide.js");
   log("W: pyodide.js 完了 → 実行環境を起動中");
   const py = await loadPyodide({ indexURL, stdout: (t) => log("py: " + t), stderr: (t) => log("py err: " + t) });

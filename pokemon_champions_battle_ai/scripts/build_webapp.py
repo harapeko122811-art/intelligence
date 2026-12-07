@@ -7,7 +7,15 @@
   only web file types, so the database travels as JSON.
 * webapp/pcbi_src.json : the pure-Python engine modules as {"pcbi/x.py": source} (run with Pyodide).
 
-Usage: python scripts/build_webapp.py
+* webapp/py/ : the Pyodide 0.27.7 runtime, served from the artifact itself (the artifact frame blocks
+  fetch() to CDNs). pyodide.js / pyodide.asm.js / pyodide.asm.wasm / pyodide-lock.json are copied as
+  they are; the two archives Pyodide downloads (python_stdlib.zip, the sqlite3 wheel) become
+  python_stdlib.json and sqlite3.json ({path: text}) plus _sqlite3.wasm, and webapp/pyfiles.js
+  rebuilds the zip in the browser. Give the unpacked release folder with --pyodide DIR
+  (pyodide-core-0.27.7 from GitHub releases, plus the sqlite3 wheel from the full release);
+  the wheel's sha256 is checked against pyodide-lock.json.
+
+Usage: python scripts/build_webapp.py [--pyodide DIR]
 """
 import json
 import shutil
@@ -22,6 +30,44 @@ MODULES = ["__init__", "config", "data_manager", "gamedata", "models", "stat_cal
            "type_analyzer", "meta_analyzer", "battle_predictor", "team_evaluator", "team_builder",
            "selection_optimizer", "battle_state_manager", "action_analyzer", "regulation_manager",
            "pokemon_database", "battle_history", "result_analyzer", "webapi"]
+
+
+PYODIDE_FILES = ["pyodide.js", "pyodide.asm.js", "pyodide.asm.wasm", "pyodide-lock.json"]
+
+
+def _texts(zpath: Path) -> dict:
+    import zipfile
+    out = {}
+    with zipfile.ZipFile(zpath) as z:
+        for i in z.infolist():
+            if i.is_dir():
+                out[i.filename] = ""
+            elif not i.filename.endswith(".so"):
+                out[i.filename] = z.read(i).decode("utf-8")  # all text; raises if not
+    return out
+
+
+def build_pyodide(src: Path):
+    import hashlib
+    import zipfile
+    dst = OUT / "py"
+    dst.mkdir(exist_ok=True)
+    for f in PYODIDE_FILES:
+        shutil.copy(src / f, dst / f)
+    (dst / "python_stdlib.json").write_text(json.dumps(_texts(src / "python_stdlib.zip"), ensure_ascii=False), encoding="utf-8")
+    lock = json.loads((src / "pyodide-lock.json").read_text(encoding="utf-8"))
+    pkg = lock["packages"]["sqlite3"]
+    whl = src / pkg["file_name"]
+    if hashlib.sha256(whl.read_bytes()).hexdigest() != pkg["sha256"]:
+        sys.exit(f"{whl.name}: sha256 does not match pyodide-lock.json")
+    (dst / "sqlite3.json").write_text(json.dumps(_texts(whl), ensure_ascii=False), encoding="utf-8")
+    with zipfile.ZipFile(whl) as z:
+        so = z.read("_sqlite3.so")
+    if so[:4] != b"\0asm":
+        sys.exit("_sqlite3.so is not a WebAssembly module")
+    (dst / "_sqlite3.wasm").write_bytes(so)
+    for f in sorted(dst.iterdir()):
+        print("py/" + f.name, f.stat().st_size)
 
 
 def main():
@@ -72,3 +118,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+    if "--pyodide" in sys.argv:
+        build_pyodide(Path(sys.argv[sys.argv.index("--pyodide") + 1]))

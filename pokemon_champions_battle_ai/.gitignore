@@ -9,3 +9,4 @@ data/uploads/
 # web app build outputs (python scripts/build_webapp.py)
 webapp/pcbi_db.json
 webapp/pcbi_src.json
+webapp/py/
