@@ -6,3 +6,6 @@ data/pcbi.sqlite
 data/battle_history.sqlite
 data/*.sqlite-journal
 data/uploads/
+# web app build outputs (python scripts/build_webapp.py)
+webapp/pcbi_db.json
+webapp/pcbi_src.json

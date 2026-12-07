@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## 0.2.0 — 2026-12-07
+
+### スマホ向け Web アプリ
+- `webapp/`: リンクから開き、ホーム画面に追加できる Web アプリ（構築 / 選出 / 対戦 / ダメ計 / 図鑑・環境・履歴・データ）。下部タブ、片手操作向けの入力シート。
+- 計算は既存の `pcbi` をブラウザ内の Pyodide（Web Worker）で実行。Worker が使えない場合はメインスレッドで実行。
+- `pcbi/webapi.py`: 画面とエンジンの間の JSON API。`init_json` で JSON 化したDBから SQLite を再構築（配信先が Web 形式のファイルしか扱えないため）。
+- 保存: Claude アカウントの個人領域（使えない場合は端末内）。スクリーンショット読み取りは Claude の画像読み取り＋確認・修正画面。
+- `scripts/build_webapp.py`（DB を最新スナップショット中心に絞って JSON 化、4.1 MB）、`scripts/serve_webapp.py`（ローカル検証用サーバ）、`scripts/check_webapp_ui.js`（全画面の操作確認）、`tests/test_webapi.py`。
+
 ## 0.1.0 — 2026-12-07
 
 初版。

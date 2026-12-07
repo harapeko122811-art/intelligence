@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PCBI 対戦分析</title>
+<meta name="claude:search" content="Pokémon Champions のシングルバトル用の対戦分析アプリ。パーティ登録と評価、6体から3体の選出分析、対戦中の行動比較、ダメージ計算、使用率に基づく環境分析、対戦の振り返りができる。スマホ向けの下部タブ型の画面で、計算はブラウザ内で行う。ダメ計・選出ツール・バトル補助アプリ。">
+<meta name="theme-color" content="#14161c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="PCBI">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@500;700;900&family=Archivo:wght@600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a trainer's battle notebook — calm, exact, numbers first, reasons underneath.
+   IDEA: the in-game HUD: name plate, HP bar, type chips; every result reads like a scouting card.
+   PICTURE: the live result card (HP bars / win-rate meter) at the top of each tool.
+   COLOUR and TYPE: ink #14161c ground for the bar and headers, paper white body, HP green/amber/red, signal red accent; Zen Kaku Gothic New + Archivo numerals.
+   LAYOUT: one column, bottom tab bar on phones, two columns from 900px. */
+:root{color-scheme:light dark;--bg:light-dark(#f4f4f1,#101216);--card:light-dark(#ffffff,#191c22);--ink:light-dark(#14161c,#eceef2);--mute:light-dark(#5d6270,#9aa0ad);--line:light-dark(#e2e2dc,#2a2e37);--bar:#14161c;--acc:#e4002b;--ok:#21a35a;--mid:#e0a100;--bad:#d8392b;--soft:light-dark(#f0efe9,#22262e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Zen Kaku Gothic New",system-ui,sans-serif;overflow-x:clip;padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+header{background:var(--bar);color:#fff;padding:calc(12px + env(safe-area-inset-top)) max(4vw,14px) 12px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:20}
+header h1{font:900 19px/1 "Zen Kaku Gothic New",sans-serif;margin:0;letter-spacing:.02em}
+header .reg{margin-left:auto;font-size:13px;opacity:.85}
+header select{background:#262a33;color:#fff;border:0;border-radius:8px;padding:6px 8px;font:inherit;font-size:14px}
+main{max-width:1240px;margin:0 auto;padding:16px max(4vw,12px)}
+h2{font:900 26px/1.1 "Zen Kaku Gothic New",sans-serif;margin:6px 0 4px;text-wrap:balance}
+h3{font:700 17px/1.3 inherit;margin:18px 0 8px}
+.sub{color:var(--mute);font-size:14px;margin:0 0 14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:0 0 12px}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+@media(min-width:900px){.grid2{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.row>*{flex:1 1 140px}
+label{font-size:13px;color:var(--mute);display:block;margin:0 0 3px}
+input,select,textarea{font:inherit;font-size:16px;width:100%;min-height:44px;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+input[type=checkbox]{width:22px;min-height:22px;accent-color:var(--acc)}
+input:focus-visible,select:focus-visible,button:focus-visible,textarea:focus-visible{outline:3px solid #4a8cff;outline-offset:1px}
+button{font:700 15px/1 inherit;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--soft);color:var(--ink);cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+button.ghost{background:transparent}
+button:disabled{opacity:.45;cursor:default}
+nav.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--bar);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding-bottom:env(safe-area-inset-bottom);z-index:30}
+nav.tabs a{color:#aeb3bf;text-decoration:none;text-align:center;padding:9px 2px 10px;font-size:12px;font-weight:700}
+nav.tabs a svg{display:block;margin:0 auto 3px;width:24px;height:24px}
+nav.tabs a.on{color:#fff}nav.tabs a.on svg{color:var(--acc)}
+.slot{display:flex;gap:10px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--card);margin-bottom:8px;cursor:pointer;min-height:64px}
+.slot .n{font:800 22px/1 Archivo,sans-serif;color:var(--mute);width:22px}
+.slot b{display:block;font-size:17px}
+.slot small{color:var(--mute);font-size:13px;display:block}
+.chip{display:inline-block;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:700;color:#fff;margin:2px 3px 2px 0;white-space:nowrap}
+.pill{display:inline-block;border-radius:8px;padding:2px 8px;font-size:13px;background:var(--soft);margin:2px 4px 2px 0}
+.big{font:800 clamp(30px,8vw,46px)/1 Archivo,sans-serif}
+.meter{height:12px;border-radius:6px;background:var(--soft);overflow:hidden}
+.meter i{display:block;height:100%;border-radius:6px}
+.hp{height:10px;border-radius:5px;background:var(--soft);overflow:hidden;position:relative}
+.hp i{position:absolute;left:0;top:0;bottom:0;border-radius:5px}
+.hp s{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(45deg,rgba(216,57,43,.55) 0 4px,rgba(216,57,43,.25) 4px 8px)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-size:12px;color:var(--mute);font-weight:700}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.scroll{overflow-x:auto}
+.mx td:first-child,.mx th{white-space:nowrap}.mx td:first-child{position:sticky;left:0;background:var(--card)}
+.rec{border:2px solid var(--acc);border-radius:14px;padding:14px;background:var(--card);margin-bottom:12px}
+.rec .head{font:900 22px/1.25 inherit}
+.rec dl{margin:10px 0 0;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+.rec dt{font-size:12px;color:var(--mute);font-weight:700}.rec dd{margin:0 0 4px}
+.warn{background:light-dark(#fff4d6,#3a2f10);border-radius:10px;padding:8px 10px;font-size:14px;margin:6px 0}
+.err{background:light-dark(#fde5e2,#3d1714);border-radius:10px;padding:8px 10px;font-size:14px;margin:6px 0}
+.okbox{background:light-dark(#e2f5e8,#11301c);border-radius:10px;padding:8px 10px;font-size:14px;margin:6px 0}
+.muted{color:var(--mute);font-size:13px}
+details>summary{cursor:pointer;font-weight:700;min-height:36px;display:flex;align-items:center}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:50;display:none;align-items:flex-end;justify-content:center}
+.sheet.on{display:flex}
+.sheet .box{background:var(--bg);width:min(760px,100%);max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px max(4vw,14px) calc(20px + env(safe-area-inset-bottom))}
+@media(min-width:900px){.sheet{align-items:center}.sheet .box{border-radius:18px}}
+.steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.step{display:flex;flex-direction:column;align-items:center;border:1px solid var(--line);border-radius:10px;padding:4px}
+.step span{font-size:11px;color:var(--mute)}.step b{font:800 18px/1.2 Archivo,sans-serif}
+.step div{display:flex;gap:4px}.step button{min-height:34px;padding:0 10px}
+#boot{position:fixed;inset:0;background:var(--bar);color:#fff;z-index:100;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:24px;text-align:center}
+#boot h1{font:900 30px/1.1 "Zen Kaku Gothic New",sans-serif;margin:0 0 6px}
+#boot .meter{width:min(340px,80vw);background:#2a2e37;margin:18px 0 8px}
+#boot .meter i{background:var(--acc);transition:width .2s}
+#busy{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(86px + env(safe-area-inset-bottom));background:var(--bar);color:#fff;padding:10px 16px;border-radius:999px;font-size:14px;z-index:40;display:none;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+#busy.on{display:block}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid #fff;border-right-color:transparent;border-radius:50%;margin-right:8px;vertical-align:-2px;animation:r 1s linear infinite}
+@keyframes r{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.spin{animation:none}#boot .meter i{transition:none}}
+.kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;font-size:14px}
+.kv dt{color:var(--mute)}.kv dd{margin:0}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:2px 0;padding-inline-start:7em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:6.5em;margin-inline-start:-7em;color:var(--mute);font-size:12px}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<div id="boot" role="status" aria-live="polite">
+  <h1>PCBI</h1>
+  <div>Pokémon Champions 対戦分析</div>
+  <div class="meter"><i id="bootbar" style="width:4%"></i></div>
+  <div id="bootmsg" style="font-size:14px;opacity:.85">計算エンジンを準備しています…（初回は十数MBを読み込みます。2回目以降はキャッシュで速くなります）</div>
+</div>
+<header>
+  <h1>PCBI</h1>
+  <span class="reg"><select id="regsel" aria-label="レギュレーション"></select></span>
+</header>
+<main id="view"></main>
+<div id="busy" role="status" aria-live="polite"><span class="spin"></span><span id="busymsg">計算中…</span></div>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true"><div class="box" id="sheetbox"></div></div>
+<nav class="tabs" id="tabs" aria-label="メニュー"></nav>
+<script src="app.js"></script>
+</body>
+</html>

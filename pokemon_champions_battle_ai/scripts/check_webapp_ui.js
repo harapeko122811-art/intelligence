@@ -1,0 +1,123 @@
+/* UI flow check for webapp/ against the local engine.
+   python scripts/serve_webapp.py 8765 &   then   node scripts/check_webapp_ui.js [url]
+   Drives every tab on an emulated iPhone and fails on any error toast or page error.
+   Screenshots go to $OUT (default: the OS temp dir). Requires Playwright with Chromium. */
+const { chromium, devices } = require("playwright");
+const fs = require("fs");
+const OUT = process.env.OUT || require("os").tmpdir();
+const FX = { team: [], opp: ["ボーマンダ", "マスカーニャ", "カバルドン", "ラティアス", "カイリュー", "ミミッキュ"] };
+const URL = process.argv[2] || "http://127.0.0.1:8765/";
+(async () => {
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ ...devices["iPhone 13"] });
+  await ctx.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
+  await ctx.addInitScript(() => { window.PCBI_TEST_API = "/api"; new MutationObserver(() => { for (const n of document.querySelectorAll("[role=alert]")) if (!n.dataset.seen) { n.dataset.seen = 1; console.log("TOAST " + n.textContent); } }).observe(document, { childList: true, subtree: true }); });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push("pageerror: " + e.stack));
+  page.on("console", (m) => { if (m.text().startsWith("TOAST")) console.log("   " + m.text()); else if (m.type() === "error" && !m.text().includes("ERR_FAILED")) errors.push("console: " + m.text()); });
+  page.on("dialog", (d) => d.accept());
+  const step = async (name, fn) => { const t = Date.now(); try { await fn(); console.log("OK ", name, ((Date.now() - t) / 1000).toFixed(1) + "s"); } catch (e) { console.log("FAIL", name, e.message.split("\n")[0]); await page.screenshot({ path: `${OUT}/fail-${name}.png` }); throw e; } };
+  const noErrToast = async () => { const t = await page.locator(".err[role=alert]").allTextContents(); if (t.length) throw new Error("error toast: " + t.join(" | ")); };
+  const idle = async (to = 120000) => { await page.waitForFunction(() => !document.querySelector("#busy.on"), null, { timeout: to }); };
+
+  await step("boot", async () => { await page.goto(URL); await page.waitForSelector("#boot", { state: "detached", timeout: 30000 }); await page.screenshot({ path: `${OUT}/01-team-empty.png` }); });
+  FX.team = await page.evaluate(async () => Promise.all(["golisopod", "garchomp", "heatran", "latios", "rillaboom"].map(async (x) =>
+    (await (await fetch("/api", { method: "POST", body: JSON.stringify({ name: "likely_set", args: [x, {}] }) })).json()).result)));
+  await step("import", async () => {
+    await page.click("text=テキストで書き出し・読み込み");
+    await page.fill("#t-json", JSON.stringify(FX.team)); await page.click("#b-jin");
+    await page.waitForSelector(".slot >> text=ガブリアス");
+  });
+  await step("editor-add", async () => {
+    await page.click('.slot[data-i="5"]');
+    await page.fill("#se-sp", "アシレーヌ"); await page.dispatchEvent("#se-sp", "change");
+    await page.waitForFunction(() => document.querySelector("#se-ab").options.length > 0);
+    await page.click("#se-likely"); await idle();
+    await page.waitForFunction(() => document.querySelector("#se-m0").value !== "");
+    await page.waitForFunction(() => document.querySelector("#se-stats").textContent.includes("実数値"));
+    await page.screenshot({ path: `${OUT}/02-editor.png` });
+    await page.click("#se-extra"); // add to compare
+    await page.click("#se-save");
+    await page.waitForSelector('.slot[data-i="5"] >> text=アシレーヌ');
+  });
+  await step("check+eval", async () => {
+    await page.click("#b-check"); await idle(); await page.waitForSelector("#t-out .okbox, #t-out .err");
+    await page.click("#b-eval"); await idle(); await page.waitForSelector("#t-out .big"); await noErrToast();
+    await page.screenshot({ path: `${OUT}/03-eval.png`, fullPage: true });
+  });
+  await step("save-team", async () => { await page.fill("#t-name", "テスト構築"); await page.click("#b-tsave"); await page.waitForSelector("#t-list >> text=テスト構築"); });
+  await step("compare", async () => {
+    await page.click('.slot[data-i="5"]'); await page.waitForFunction(() => document.querySelector("#se-m0").value !== "");
+    await page.fill("#se-it", "こだわりメガネ"); await page.click("#se-extra"); await page.click("#se-cancel");
+    await page.click("#b-cmp"); await idle(); await page.waitForSelector("#cmp-out table"); await noErrToast();
+  });
+  await step("selection", async () => {
+    await page.click('#tabs a[data-tab="sel"]');
+    for (let i = 0; i < 6; i++) await page.fill("#o" + i, FX.opp[i]);
+    await page.dispatchEvent("#o5", "change");
+    await page.click("#o-go"); await idle(); await page.waitForSelector(".rec"); await noErrToast();
+    await page.screenshot({ path: `${OUT}/04-selection.png`, fullPage: true });
+  });
+  await step("battle-start", async () => {
+    await page.click(".rec [data-start]"); await page.waitForSelector("#b-start");
+    await page.fill("#q-lead", FX.opp[0]); await page.click("#b-start"); await idle(); await page.waitForSelector("#b-analyze"); await noErrToast();
+  });
+  await step("battle-analyze", async () => {
+    await page.click("#b-analyze"); await idle(180000); await page.waitForSelector("#an-out .rec"); await noErrToast();
+    await page.screenshot({ path: `${OUT}/05-battle.png`, fullPage: true });
+  });
+  await step("battle-edit", async () => {
+    await page.click('[data-edit="opp"]'); await page.fill("#e-hp", "42"); await page.click('[data-bo="atk"][data-d="1"]');
+    await page.fill("#e-m0", "じしん"); await page.click("#e-ok"); await page.waitForSelector("text=42%");
+    await page.click('[data-edit="me"]'); await page.fill("#e-hpa", "100"); await page.dispatchEvent("#e-hpa", "input"); await page.selectOption("#e-st", "par"); await page.click("#e-ok");
+    await page.click("#b-field"); await page.selectOption("#f-w", "Rain"); await page.check('[data-side="opp"][data-k="stealth_rock"]'); await page.click("#f-ok");
+    await page.waitForSelector("text=あめ"); await noErrToast();
+  });
+  await step("battle-turn", async () => {
+    await page.click("#b-analyze"); await idle(180000); await page.waitForSelector("#an-out .rec");
+    const v = await page.$eval("#r-my", (s) => s.options[1].value); await page.selectOption("#r-my", v);
+    await page.fill("#r-op", "じしん"); await page.click("text=運の要素（あれば）"); await page.check('.r-ev[value="crit_received"]');
+    await page.click("#b-turn"); await idle(); await page.waitForSelector("h2 >> text=ターン 2"); await noErrToast();
+    await page.click('[data-edit="opp"]'); await page.fill("#e-new", "カイリュー"); await page.click("#e-ok"); await page.waitForSelector("text=カイリュー"); await noErrToast();
+  });
+  await step("battle-finish", async () => {
+    await page.click("#b-end"); await page.selectOption("#x-res", "loss"); await page.click("#x-ok"); await idle();
+    await page.waitForSelector("#h-rev .rec"); await noErrToast();
+    await page.screenshot({ path: `${OUT}/06-review.png`, fullPage: true });
+  });
+  await step("damage", async () => {
+    await page.click('#tabs a[data-tab="dmg"]');
+    await page.selectOption('[data-team="att"]', "1"); await page.selectOption('[data-team="def"]', "5");
+    await page.click("#d-go"); await idle(); await page.waitForSelector("#d-out .card"); await noErrToast();
+    await page.screenshot({ path: `${OUT}/07-damage.png`, fullPage: true });
+  });
+  await step("dex", async () => {
+    await page.click('#tabs a[data-tab="more"]'); await page.click('[data-more="dex"]');
+    await page.fill("#dx", "ガブリアス"); await page.dispatchEvent("#dx", "change"); await idle(); await page.waitForSelector("#dx-out h2"); await noErrToast();
+    await page.click("text=技・持ち物・特性を検索"); await page.fill("#dq", "じしん"); await page.click("#dgo"); await idle(); await page.waitForSelector("#dres table"); await noErrToast();
+  });
+  await step("meta", async () => {
+    await page.click('[data-more="meta"]'); await idle(); await page.waitForSelector("text=使用率ランキング"); await noErrToast();
+    await page.fill("#ct", "ガブリアス"); await page.dispatchEvent("#ct", "change"); await idle(); await page.waitForSelector("#ct-out table"); await noErrToast();
+    await page.screenshot({ path: `${OUT}/08-meta.png` });
+  });
+  await step("hist+data", async () => {
+    await page.click('[data-more="hist"]'); await page.waitForSelector("[data-b]"); await page.click("[data-b] >> nth=0"); await page.waitForSelector("#h-rev .rec");
+    await page.click('[data-more="data"]'); await page.waitForSelector("text=データの出典と鮮度");
+    await page.screenshot({ path: `${OUT}/09-data.png`, fullPage: true });
+  });
+  await step("persist-reload", async () => {
+    await page.reload(); await page.waitForSelector("#boot", { state: "detached", timeout: 30000 });
+    await page.click('#tabs a[data-tab="team"]'); await page.waitForSelector('.slot[data-i="5"] >> text=アシレーヌ');
+  });
+  await step("delete-dialog", async () => {
+    await page.click('#tabs a[data-tab="more"]'); await page.click('[data-more="hist"]'); await page.waitForSelector("[data-bdel]");
+    await page.click("[data-bdel]"); await page.click('[role=alertdialog] [data-a="1"]'); await page.waitForSelector("text=まだ記録がありません");
+  });
+  const ow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  console.log("horizontal overflow:", ow);
+  console.log("errors:", errors.length ? errors : "none");
+  if (errors.length || ow) process.exitCode = 1;
+  await browser.close();
+})().catch((e) => { console.error(e.message); process.exit(1); });

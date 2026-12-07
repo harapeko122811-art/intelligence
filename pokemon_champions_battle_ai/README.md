@@ -22,6 +22,19 @@ Pokémon Champions のシングルバトル（6体登録・3体選出・Lv50）�
 | スクリーンショット読み取り | 対戦サポート › 読み取り | OCRで読み取り、**未確定として表示し、確認・修正してから反映** |
 | 履歴保存・振り返り | 対戦サポート / 履歴・振り返り | ターン記録、勝率統計、**結果ではなく判断の質**で評価し、運要素は別に集計 |
 
+## スマホアプリ版（Web アプリ）
+
+インストール不要で、リンクから開いてホーム画面に置けるアプリ版があります: <https://claude.ai/artifact/HQrRAPrxCk7WtZreXWLo16>
+
+- iPhone: Safari で開き、共有ボタン →「ホーム画面に追加」。Android: Chrome のメニュー →「ホーム画面に追加」。パソコンでは Claude のデスクトップアプリからアプリとしてインストールできます。
+- 画面: 構築 / 選出 / 対戦 / ダメ計 / その他（図鑑・環境・履歴・データ）。Streamlit 版と同じ計算エンジン（`pcbi`）を **ブラウザ内の Python（Pyodide）** で動かしているので、結果は同じです。
+- 初回は Python 実行環境とデータで十数 MB を読み込みます。局面分析は端末により 10〜60 秒ほどかかります（計算中も画面は操作できます）。
+- 保存した構築・対戦記録は、Claude にサインインしていればアカウントごとの非公開領域に、そうでなければその端末のブラウザ内に保存されます。
+- スクリーンショット読み取りは Claude の画像読み取りを使い、結果は必ず「未確定」として表示し、確認・修正してから反映します（Streamlit 版は Tesseract OCR）。
+
+作り直し方: `python scripts/build_webapp.py` で `webapp/pcbi_db.json`（DB を JSON にしたもの）と `webapp/pcbi_src.json`（エンジンのソース）を生成し、`webapp/` の 5 ファイルを公開します。
+ローカル確認: `python scripts/serve_webapp.py 8765` → `node scripts/check_webapp_ui.js`（ローカルの Python を計算に使い、全タブを操作して検証）。
+
 ## セットアップ
 
 必要なもの: Python 3.11 以上（3.13 で確認済み）。画像読み取りを使う場合は Tesseract OCR（日本語データ `jpn`）。
@@ -94,7 +107,9 @@ pcbi/
   battle_state_manager.py, action_analyzer.py                 対戦中
   image_recognition.py     スクリーンショット読み取り
   battle_history.py, result_analyzer.py                       履歴・振り返り
-  user_interface.py        画面
+  user_interface.py        画面（Streamlit）
+  webapi.py                Web アプリ用の JSON API（Pyodide から呼ぶ）
+webapp/                    スマホ向け Web アプリ（index.html, app.js, worker.js）
 scripts/                   データ取得・DB構築・テスト用データ生成
 tests/                     pytest
 data/raw/                  取得済み生データ（DBはここから再生成）
