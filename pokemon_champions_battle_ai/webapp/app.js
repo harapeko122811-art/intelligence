@@ -34,6 +34,7 @@ function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e
 
 // ------------------------------------------------------------------ backend (Pyodide worker / main thread / test HTTP)
 const BE = { mode: "", worker: null, seq: 0, pending: new Map(), api: null };
+const BOOT = { note: "" };
 let G = null; // init metadata
 function bootProgress(frac, msg) {
   const b = $("#bootbar"); if (b) b.style.width = Math.round(clamp(frac, 0.02, 1) * 100) + "%";
@@ -51,12 +52,16 @@ function bootWorker(base) {
   return new Promise((resolve, reject) => {
     let w;
     try { w = new Worker(new URL("worker.js", location.href)); } catch (e) { reject(e); return; }
-    let heard = false;
-    const t = setTimeout(() => { if (!heard) { w.terminate(); reject(new Error("worker did not start")); } }, 12000);
-    w.onerror = (e) => { clearTimeout(t); w.terminate(); reject(new Error(e.message || "worker error")); };
+    // The worker sends a heartbeat every few seconds. iOS can kill a memory-heavy worker without any
+    // error event, so silence means it is gone: fall back to running on the page itself.
+    let last = Date.now(), done = false;
+    const watch = setInterval(() => { if (Date.now() - last > 75000) fail(new Error("計算エンジン（バックグラウンド）が応答しません")); }, 5000);
+    const fail = (e) => { if (done) return; done = true; clearInterval(watch); w.terminate(); BE.worker = null; reject(e); };
+    w.onerror = (e) => fail(new Error(e.message || "worker error"));
     w.onmessage = (e) => {
-      heard = true;
+      last = Date.now();
       const d = e.data;
+      if (d.beat) return;
       if (d.progress) { onProgress(d.progress); return; }
       const p = BE.pending.get(d.id);
       if (!p) return;
@@ -65,7 +70,7 @@ function bootWorker(base) {
     };
     BE.worker = w; BE.mode = "worker";
     const id = ++BE.seq;
-    BE.pending.set(id, { resolve: (r) => { clearTimeout(t); resolve(r); }, reject: (e) => { clearTimeout(t); w.terminate(); BE.worker = null; reject(e); } });
+    BE.pending.set(id, { resolve: (r) => { done = true; clearInterval(watch); resolve(r); }, reject: fail });
     w.postMessage({ id, type: "boot", indexURL: PYO, base });
   });
 }
@@ -101,7 +106,13 @@ async function bootMain(base) {
 async function bootBackend() {
   if (window.PCBI_TEST_API) { BE.mode = "http"; return call("init"); }
   const base = new URL(".", location.href).href;
-  try { return await bootWorker(base); } catch (e) { console.warn("worker unavailable, using main thread:", e); return bootMain(base); }
+  try { return await bootWorker(base); }
+  catch (e) {
+    console.warn("worker unavailable, using main thread:", e);
+    bootProgress(0.1, "別の方法で起動し直しています…（" + (e.message || e) + "）");
+    BOOT.note = "通常モードで起動中（画面が一時的に止まることがあります）";
+    return bootMain(base);
+  }
 }
 async function call(name, ...args) {
   if (BE.mode === "http") {
@@ -870,8 +881,20 @@ window.addEventListener("error", (e) => toast("エラー: " + e.message, true));
 window.addEventListener("unhandledrejection", (e) => toast("エラー: " + ((e.reason && e.reason.message) || e.reason), true));
 (async function main() {
   Store.init();
+  const t0 = Date.now();
+  const tick = setInterval(() => {
+    const sec = Math.round((Date.now() - t0) / 1000), el = $("#bootsub"); if (!el) return;
+    el.textContent = `${sec}秒経過${BOOT.note ? "・" + BOOT.note : ""}${sec > 25 ? "。初回は回線により1〜3分かかります" : ""}`;
+  }, 1000);
   try { G = await bootBackend(); }
-  catch (e) { bootProgress(1, "起動できませんでした: " + (e.message || e) + "。通信状況を確認して再読み込みしてください。"); return; }
+  catch (e) {
+    clearInterval(tick);
+    bootProgress(1, "起動できませんでした: " + (e.message || e));
+    const b = document.createElement("button"); b.className = "pri"; b.textContent = "もう一度試す"; b.style.marginTop = "16px";
+    b.onclick = () => location.reload(); $("#boot").appendChild(b);
+    return;
+  }
+  clearInterval(tick);
   bootProgress(1, "準備完了");
   indexMeta(); regSelect(); renderTabs(); render();
   $("#boot").remove();

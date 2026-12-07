@@ -1,5 +1,6 @@
 /* Calculation engine worker: runs the pcbi Python package with Pyodide so the page stays responsive. */
 let api = null;
+setInterval(() => self.postMessage({ beat: 1 }), 3000); // heartbeat: the page treats silence as a dead worker
 
 async function fetchBytes(url, label) {
   const r = await fetch(url);
