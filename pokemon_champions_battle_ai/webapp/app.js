@@ -1009,15 +1009,38 @@ mons は画面の並び順で最大6体。`);
 
 // 選出・対戦開始: team preview -> the opponent's 6
 async function readPreviewShot(file, apply) {
-  const out = await readImage(file, `これは「Pokémon Champions」(ポケモンのシングルバトル) の見せ合い（選出）画面のスクリーンショットです。相手のポケモン6体を、画面の並び順で読み取り、次のJSONだけを返してください（説明文なし）。
-{"opp":[{"name":"ポケモン名(日本語)","form":"姿・フォルムの表記（「アローラのすがた」など。表示や見た目で分かれば）","from":"text"}],"mine":["自分側のポケモン名"]}
-名前が文字で表示されていれば from は "text"。名前の表示がなく姿やアイコンから判断した場合は from を "look" にしてください。判断できないものは name を null に。推測で6体に揃えないでください。`);
+  // The team-preview screen shows the opponent only as small figures with type icons, no names.
+  // Types are easy to read reliably, so they constrain the names: candidates must have exactly those types.
+  const pool = G.species.filter((s) => s.legal && !s.mega).sort((a, b) => (a.rank || 999) - (b.rank || 999));
+  const out = await readImage(file, `これは「Pokémon Champions」(ポケモンのシングルバトル) の見せ合い（選出）画面のスクリーンショットです。
+画面の左側の名前付きの一覧は自分のポケモンです。相手のポケモンは画面の右側の縦の列に6体並んでいて、名前は表示されず、小さな姿と、その右上の1〜2個のタイプアイコンだけが出ています（右側に名前が出ている場合は、それを読んでください）。
+相手の6体それぞれについて、上から順に次のJSONだけを返してください（説明文なし）。
+{"opp":[{"types":["タイプ名(日本語)"],"candidates":["姿から考えられるポケモン名(日本語)を可能性の高い順に最大3つ"],"form":"リージョンフォームなどの姿（例: アローラのすがた。分かる場合だけ）","from":"look"}],"mine":["左側の自分のポケモン名"]}
+types はタイプアイコンの色と図柄から読み取ってください（例: かくとう=橙に拳、こおり=水色に雪の結晶、みず=青にしずく、エスパー=ピンクの花形、どく=紫、あく=黒っぽい顔、じめん=茶色の地層、いわ=灰白の岩）。読めないアイコンは入れないでください。
+candidates は、読み取ったタイプと矛盾しないポケモンから選んでください。参考: このルールで使えるポケモン（使用率順）: ${pool.slice(0, 220).map((s) => s.name).join("、")}
+名前が文字で表示されていて、それを読んだ場合だけ from を "text" にしてください。判断できない欄は candidates を空にしてください。`);
   if (!out || !Array.isArray(out.opp)) { if (out) toast("相手のポケモンを読み取れませんでした", true); return; }
-  const rows = out.opp.slice(0, 6).map((o) => (typeof o === "string" ? { name: o, from: "text" } : o || {})).map((o) => { const p = pickForm(o.name, { form: o.form }); return { raw: unk(o.name), id: p.id, look: o.from === "look", forms: p.id && !unk(o.form) && G.species.filter((x) => x.num === N.sp[p.id].num && !x.mega).length > 1 }; });
-  while (rows.length < 6) rows.push({ raw: null, id: null, look: false });
-  openSheet(`<h2>相手の6体（読み取り結果）</h2><p class="sub"><b>未確定</b>です。違っていれば直してから反映してください。${rows.some((r) => r.look) ? "「姿から判断」の欄は名前が画面に出ていなかったため、見た目からの<b>推定</b>です。" : ""}</p>
-    <div class="row">${rows.map((r, i) => `<div style="flex:1 1 45%"><label for="pv${i}">${i + 1}${r.look ? '（<span style="color:var(--mid)">姿から判断</span>）' : ""}${r.raw && !r.id ? '（<span style="color:var(--bad)">辞書と一致しません</span>）' : ""}${r.forms ? '（<span style="color:var(--mid)">別の姿あり・確認</span>）' : ""}</label><input id="pv${i}" data-sg="species" autocomplete="off" value="${esc(r.id ? spName(r.id) : r.raw || "")}"></div>`).join("")}</div>
+  const sameTypes = (id, ts) => { const t = N.sp[id].types; return t.length === ts.length && ts.every((x) => t.includes(x)); };
+  const rows = out.opp.slice(0, 6).map((o) => {
+    o = typeof o === "string" ? { candidates: [o], from: "text" } : o || {};
+    const names = [...(Array.isArray(o.candidates) ? o.candidates : []), o.name].map(unk).filter(Boolean);
+    const types = [...new Set((Array.isArray(o.types) ? o.types : []).map(typeIdOf).filter(Boolean))].slice(0, 2);
+    const read = [...new Set(names.map((n) => pickForm(n, { form: o.form, types }).id).filter(Boolean))];
+    // with types read: keep only candidates of exactly those types, then add the most used legal ones that fit
+    const fit = types.length ? read.filter((id) => sameTypes(id, types)) : read;
+    const more = types.length ? pool.filter((s) => sameTypes(s.id, types) && !fit.includes(s.id)).map((s) => s.id) : [];
+    const opts = [...fit, ...more].slice(0, 6);
+    return { raw: names[0] || null, id: opts[0] || null, types, opts, look: o.from !== "text",
+      dropped: read.filter((id) => !fit.includes(id)), byType: !fit.length && more.length > 0 };
+  });
+  while (rows.length < 6) rows.push({ raw: null, id: null, types: [], opts: [], look: false, dropped: [] });
+  openSheet(`<h2>相手の6体（読み取り結果）</h2><p class="sub"><b>未確定</b>です。この画面には相手の名前が出ないため、姿とタイプアイコンからの<b>推定</b>です。タイプが読めた欄は、そのタイプのポケモンだけを候補にしています。下の候補をタップするか、名前を直してから反映してください。</p>
+    ${rows.map((r, i) => `<div class="card" style="margin:8px 0;padding:10px 12px"><label for="pv${i}">${i + 1}${r.types.length ? " " + chips(r.types) : ' <span class="muted">タイプ不明</span>'}${r.byType ? ' <span style="color:var(--mid)">（姿で決まらず、タイプと使用率から）</span>' : ""}</label>
+      <input id="pv${i}" data-sg="species" autocomplete="off" value="${esc(r.id ? spName(r.id) : "")}" placeholder="${esc(r.raw || "名前を入力")}">
+      ${r.opts.length > 1 ? `<div class="row" style="margin-top:6px;gap:6px">${r.opts.map((id) => `<button type="button" class="pv-c" data-i="${i}" data-v="${esc(spName(id))}" style="flex:0 1 auto;min-height:34px;padding:0 10px;font-size:13px">${esc(spName(id))}</button>`).join("")}</div>` : ""}
+      ${r.dropped.length ? `<div class="muted" style="margin-top:6px">タイプが合わないため外した候補: ${esc(r.dropped.map(spName).join("、"))}（タイプの読み違いならタップ） ${r.dropped.map((id) => `<button type="button" class="pv-c ghost" data-i="${i}" data-v="${esc(spName(id))}" style="min-height:30px;padding:0 8px;font-size:12px">${esc(spName(id))}</button>`).join(" ")}</div>` : ""}</div>`).join("")}
     <div class="row" style="margin-top:14px"><button class="ghost" id="pv-x">閉じる</button><button class="pri" id="pv-go">反映</button></div>`);
+  $$(".pv-c").forEach((b) => (b.onclick = () => { $("#pv" + b.dataset.i).value = b.dataset.v; }));
   $("#pv-x").onclick = closeSheet;
   $("#pv-go").onclick = () => {
     const txt = rows.map((_, i) => $("#pv" + i).value.trim()), ids = txt.map((t) => spId(t));

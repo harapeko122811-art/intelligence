@@ -25,7 +25,10 @@ const URL = process.argv[2] || "http://127.0.0.1:8765/";
           moves: ["フリーズドライ", "アンコール", "ふぶき", "オーロラベール"], stats: { hp: 150, atk: 78, def: 104, spa: 133, spd: 120, spe: 161 }, sp: { hp: 2, atk: 0, def: 0, spa: 32, spd: 0, spe: 32 } },
         { species: "キュウコン", ability: null, nature: null, nature_up: "def", nature_down: "atk", marks_visible: true, moves: [], stats: { hp: 150, atk: 78, def: 104, spa: 133, spd: 120, spe: 161 }, sp: null },
         { species: "ナゾノモノ", item: null, moves: [] }] },
-      preview: { opp: [{ name: "ぼーまんだ", from: "text" }, { name: "マスカーニャ", from: "text" }, { name: "カバルドン", from: "look" }, { name: "ラティアス", from: "text" }, { name: "カイリュー", from: "text" }, { name: "ミミッキュ", from: "text" }] },
+      // the real screen shows no names, only figures and type icons: one wrong-type guess, one slot settled by type alone
+      preview: { opp: [{ types: ["ドラゴン", "ひこう"], candidates: ["ぼーまんだ", "カイリュー"], from: "look" }, { types: ["くさ", "あく"], candidates: ["マスカーニャ"], from: "look" },
+        { types: ["じめん"], candidates: ["ドサイドン", "カバルドン"], from: "look" }, { types: ["ドラゴン", "エスパー"], candidates: ["ラティアス"], from: "look" },
+        { types: ["ドラゴン", "ひこう"], candidates: ["カイリュー"], from: "look" }, { types: ["ゴースト", "フェアリー"], candidates: [], from: "look" }] },
       battle: { opp_species: null, opp_hp_pct: 55, opp_status: null, my_species: null, my_hp: null, my_status: null, weather: "すなあらし", terrain: null, opp_move: null, messages: ["すなあらしが ふきはじめた！"] },
     };
     const f = async (prompt) => ({ text: "```json\n" + JSON.stringify(prompt.includes("見せ合い（選出）画面") ? A.preview : prompt.includes("パーティ・ボックス") ? A.team : A.battle) + "\n```" });
@@ -117,6 +120,10 @@ const URL = process.argv[2] || "http://127.0.0.1:8765/";
     await page.waitForSelector("#shot-sel:not([hidden])");
     await pasteImage("#shot-sel .shot-paste"); await page.waitForSelector("#pv-go");
     if ((await page.inputValue("#pv0")) !== "ボーマンダ") throw new Error("lenient name lookup");
+    if ((await page.inputValue("#pv2")) !== "カバルドン") throw new Error("type filter: " + (await page.inputValue("#pv2")));
+    if (!(await page.textContent("#sheetbox")).includes("タイプが合わないため外した候補: ドサイドン")) throw new Error("dropped candidate not shown");
+    await page.click('.pv-c[data-i="0"][data-v="カイリュー"]'); if ((await page.inputValue("#pv0")) !== "カイリュー") throw new Error("candidate chip");
+    await page.click('.pv-c[data-i="0"][data-v="ボーマンダ"]');
     await page.screenshot({ path: `${OUT}/04a-shot-preview.png` });
     await page.click("#pv-go");
     const got = await page.evaluate(() => [0, 1, 2, 3, 4, 5].map((i) => document.querySelector("#o" + i).value));
