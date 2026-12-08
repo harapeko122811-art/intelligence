@@ -144,31 +144,49 @@ class Predictor:
                 faster = not faster
             return 1.0 if faster else 0.0
 
+        # P(KO within k turns), k = 0..MAX_TURNS. The maximin search below asks for the same plan
+        # against the same HP many times, so results are kept per predictor (keyed by the MoveEval
+        # objects, which live in self._moves for as long as the predictor does).
+        cko = self.__dict__.setdefault("_cko", {})
+
         def cum_ko(plan, hp: int, full: bool, holder: BattleMon) -> list[float]:
             opener, ev = plan
             if ev is None and opener is None:
                 return [0.0] * (MAX_TURNS + 1)
-            first = opener or ev
             sash = full and (holder.has_item("focussash") or holder.has_ability("sturdy"))
-            one_first = dc._compress(first.dist, hp)
-            one_rest = dc._compress(ev.dist, hp) if ev is not None else {0: 1.0}
+            ck = (id(opener), id(ev), hp, sash)
+            hit = cko.get(ck)
+            if hit is not None and hit[0] is opener and hit[1] is ev:
+                return hit[2]
+            first = opener or ev
+            one_first = list(dc._compress(first.dist, hp).items())
+            one_rest = list(dc._compress(ev.dist, hp).items()) if ev is not None else [(0, 1.0)]
             single_first = first.result.hit_distribution == {1: 1.0}
             single_rest = ev is None or ev.result.hit_distribution == {1: 1.0}
-            d = {0: 1.0}
+            d = {0: 1.0}   # damage taken so far -> probability, for the not-yet-fainted states only
+            dead = 0.0     # probability already fainted (absorbing)
             out = [0.0]
             for k in range(1, MAX_TURNS + 1):
                 one = one_first if k == 1 else one_rest
-                single = single_first if k == 1 else single_rest
+                hold = sash and (single_first if k == 1 else single_rest)
                 nd: dict = {}
+                get = nd.get
                 for v, p in d.items():
-                    for x, q in one.items():
+                    for x, q in one:
                         nv = v + x
-                        if sash and single and v == 0 and nv >= hp:
-                            nv = hp - 1
-                        nv = min(nv, hp)
-                        nd[nv] = nd.get(nv, 0) + p * q
+                        if nv >= hp:
+                            if hold and v == 0:  # Focus Sash / Sturdy: survive a single hit from full HP
+                                nv = hp - 1
+                            else:
+                                dead += p * q
+                                continue
+                        nd[nv] = get(nv, 0) + p * q
                 d = nd
-                out.append(sum(p for v, p in d.items() if v >= hp))
+                out.append(dead)
+                if not d:
+                    out.extend([dead] * (MAX_TURNS - k))
+                    break
+            cko[ck] = (opener, ev, out)
             return out
 
         par_a = 7 / 8 if a.status == "par" else 1.0
@@ -311,21 +329,41 @@ class Predictor:
         return V(frozenset(ka), frozenset(kb), ka[0], 1.0, kb[0], 1.0)
 
 
+_HITS: dict = {}
+
+
 def _hits(ev: Optional[MoveEval], hp: int) -> Optional[int]:
+    """Uses of ``ev`` needed for a KO with probability >= 0.5 (None if more than MAX_TURNS)."""
     if ev is None or ev.mean <= 0:
         return None
-    one = dc._compress(ev.dist, hp)
+    ck = (id(ev), hp)
+    hit = _HITS.get(ck)
+    if hit is not None and hit[0] is ev:
+        return hit[1]
+    if len(_HITS) > 50000:
+        _HITS.clear()
+    one = list(dc._compress(ev.dist, hp).items())
     d = {0: 1.0}
+    dead = 0.0
+    out = None
     for k in range(1, MAX_TURNS + 1):
         nd: dict = {}
+        get = nd.get
         for v, p in d.items():
-            for x, q in one.items():
-                nv = min(v + x, hp)
-                nd[nv] = nd.get(nv, 0) + p * q
+            for x, q in one:
+                nv = v + x
+                if nv >= hp:
+                    dead += p * q
+                else:
+                    nd[nv] = get(nv, 0) + p * q
         d = nd
-        if sum(p for v, p in d.items() if v >= hp) >= 0.5:
-            return k
-    return None
+        if dead >= 0.5:
+            out = k
+            break
+        if not d:
+            break
+    _HITS[ck] = (ev, out)
+    return out
 
 
 def make_cond(boosts: Optional[dict] = None, status: Optional[str] = None, item_consumed: bool = False) -> Optional[tuple]:

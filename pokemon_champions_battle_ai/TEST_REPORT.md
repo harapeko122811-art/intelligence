@@ -4,7 +4,7 @@
 
 ```
 python -m pytest -q
-794 passed in 111s
+794 passed in 32s
 ```
 
 ## 内訳

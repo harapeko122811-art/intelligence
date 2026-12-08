@@ -191,6 +191,7 @@ class ActionAnalyzer:
         self._memo: dict = {}
         self._leafmemo: dict = {}
         self._chips: dict = {}
+        self._keys: dict = {}  # id(set) -> (set, _key(set)); sets are not changed once built
 
     # ---------------------------------------------------------------- sets
     def hypotheses(self, m: MonState) -> list[Hypothesis]:
@@ -236,11 +237,19 @@ class ActionAnalyzer:
             out += [(m, True) for _, m in scored[:missing]]
         return out
 
+    def _sk(self, s) -> tuple:
+        e = self._keys.get(id(s))
+        if e is None or e[0] is not s:
+            e = self._keys[id(s)] = (s, _key(s))
+        return e[1]
+
+    def _pos(self, side) -> tuple:
+        return tuple((self._sk(x[0]),) + tuple(x[1:]) for x in side)
+
     # ---------------------------------------------------------------- position value
     def _value(self, my, op, a, b, a_cond, b_cond) -> float:
         """3v3 elimination estimate. my/op: tuples of (set, hp, status, mega_ok)."""
-        key = (tuple((_key(x[0]),) + tuple(x[1:]) for x in my), tuple((_key(x[0]),) + tuple(x[1:]) for x in op),
-               a, b, a_cond, b_cond)
+        key = (self._pos(my), self._pos(op), a, b, a_cond, b_cond)
         if key in self._memo:
             return self._memo[key]
         alive_a = [i for i, x in enumerate(my) if x[1] > 0]
@@ -268,7 +277,7 @@ class ActionAnalyzer:
 
     def _chip(self, att, dfn) -> float:
         """Mean damage fraction of the attacker's strongest move (by mean) on the defender."""
-        k = (_key(att[0]), att[3], _key(dfn[0]), dfn[3], dfn[2])
+        k = (self._sk(att[0]), att[3], self._sk(dfn[0]), dfn[3], dfn[2])
         if k not in self._chips:
             A = self.pred.mon(att[0], att[3], make_cond(None, att[2]))
             B = self.pred.mon(dfn[0], dfn[3], make_cond(None, dfn[2]))
@@ -284,8 +293,7 @@ class ActionAnalyzer:
         my, op = tuple(my), tuple(op)
         if a is None or b is None or my[a][1] <= 0 or op[b][1] <= 0:
             return self._value(my, op, a, b, a_cond, b_cond)
-        key = (tuple((_key(x[0]),) + tuple(x[1:]) for x in my), tuple((_key(x[0]),) + tuple(x[1:]) for x in op),
-               a, b, a_cond, b_cond)
+        key = (self._pos(my), self._pos(op), a, b, a_cond, b_cond)
         if key in self._leafmemo:
             return self._leafmemo[key]
         gd, st = self.gd, self.st

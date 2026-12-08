@@ -612,7 +612,7 @@ function battleView() {
   <div class="grid2"><div>${card(op, "opp")}${card(me, "me")}
     <div class="row"><button class="pri" id="b-analyze">局面を分析</button></div>
     ${shotBox("shot-battle", "対戦画面のスクショから、場のポケモン・HP・状態異常・天候などを読み取れます")}
-    <p class="muted">分析は10〜60秒ほどかかります（端末の性能による）。</p>
+    <p class="muted">分析は数秒〜十数秒ほどかかります（端末の性能による）。</p>
     <div class="card"><h3 style="margin-top:0">このターンの行動を記録</h3><div class="row"><div><label for="r-my">自分の行動</label><select id="r-my">${actionOptions()}</select></div><div><label for="r-op">相手の行動（技名や「交代」）</label><input id="r-op" data-sg="moves" data-sid="${esc(op ? op.species : "")}" autocomplete="off"></div></div>
       <details style="margin-top:6px"><summary>運の要素（あれば）</summary><div class="row">${Object.entries(EVENTS).map(([k, l]) => `<label style="display:flex;gap:6px;align-items:center;flex:1 1 45%;color:var(--ink);font-size:14px"><input type="checkbox" value="${k}" class="r-ev">${esc(l)}</label>`).join("")}</div></details>
       <button id="b-turn" style="margin-top:8px;width:100%">記録して次のターンへ</button><p class="muted">記録後、HPや交代を入力し直してください。分析結果も一緒に保存され、振り返りに使われます。</p></div>
@@ -623,7 +623,9 @@ function battleView() {
   $("#b-analyze").onclick = async () => {
     const w = await call("battle_validate", st).catch(() => []);
     if (w && w.length && !(await ask("入力に注意点があります:\n" + w.join("\n") + "\nこのまま分析しますか？", "分析する"))) return;
+    const t0 = performance.now();
     const r = await run("局面を分析中", "battle_analyze", st); if (!r) return;
+    r.secs = Math.round((performance.now() - t0) / 100) / 10;
     if (S.battle !== B) return; B.analysis = r; save(); if (S.tab === "battle") { battleView(); $("#an-out").scrollIntoView({ behavior: "smooth", block: "start" }); } else toast("局面の分析が終わりました（対戦タブ）");
   };
   $("#b-turn").onclick = async () => {
@@ -673,7 +675,8 @@ function analysisHtml(a) {
   <div class="card"><h3 style="margin-top:0">与えるダメージ</h3>${dmgList(a.my_attacks, mon("opp"), true)}<h3>受けるダメージ（推定）</h3>${dmgList(a.opp_attacks, mon("me"), false)}
     ${a.speed ? `<p class="muted">素早さ: 自分 ${a.speed.mine} / 相手 ${a.speed.opp_range ? `${a.speed.opp_range.min}〜${a.speed.opp_range.max}（スカーフなら${a.speed.opp_range.max_scarf}）` : "-"}・自分が先に動く確率 ${pct(a.speed.p_faster)}</p>` : ""}</div>
   <details class="card"><summary>相手の型の仮説</summary>${(a.hypotheses || []).map((h) => `<div style="margin:6px 0"><b>${pct(h.w)}</b> ${esc(h.item || "持ち物不明")}・${esc(h.ability)}・${esc(h.nature)} <span class="muted">${esc(spLine(h.sp))}</span><br>${esc(h.moves.join("・"))}<br><span class="muted">${esc(h.note)}</span></div>`).join("")}</details>
-  <details class="card"><summary>前提と限界</summary>${a.assumptions.map((x) => `<div class="muted">・${esc(x)}</div>`).join("")}</details>`;
+  <details class="card"><summary>前提と限界</summary>${a.assumptions.map((x) => `<div class="muted">・${esc(x)}</div>`).join("")}</details>
+  ${a.secs != null ? `<p class="muted">分析にかかった時間: ${a.secs}秒</p>` : ""}`;
 }
 function dmgList(rows, target, mine) {
   if (!rows || !rows.length) return '<p class="muted">なし</p>';
