@@ -579,21 +579,31 @@ function battleSetup() {
   <div class="grid2"><div class="card"><h3 style="margin-top:0">自分の選出（1番目が先発）</h3><div class="row">${[0, 1, 2].map((i) => `<div><label for="p${i}">${i ? i + 1 + "体目" : "先発"}</label><select id="p${i}">${opts(picks[i])}</select></div>`).join("")}</div></div>
   <div class="card"><h3 style="margin-top:0">相手の6体</h3><div class="row">${[0, 1, 2, 3, 4, 5].map((i) => `<div style="flex:1 1 45%"><label for="q${i}">${i + 1}</label><input id="q${i}" data-sg="species" autocomplete="off" value="${esc(opp[i] ? spName(opp[i]) : "")}"></div>`).join("")}</div>
     ${shotBox("shot-start", "見せ合い画面のスクショから相手の6体を入れられます")}
-    <div class="row" style="margin-top:8px"><div><label for="q-lead">相手の先発</label><input id="q-lead" data-sg="species" autocomplete="off" placeholder="わかったら入力"></div></div></div></div>
+    <div style="margin-top:10px"><div class="muted" id="q-lead-l">相手の先発（わかったらタップ）</div><div class="row lead-pick" id="q-lead" role="radiogroup" aria-labelledby="q-lead-l"></div></div></div></div>
   <div class="row"><button class="pri" id="b-start"${my.length < 3 ? " disabled" : ""}>対戦を開始</button></div>
   ${pend.store ? '<p class="muted">選出分析の結果を記録に添えます（振り返りで選出の判断も評価）。</p>' : ""}`;
+  let leadId = null;
+  const renderLead = () => {
+    const ids = [...new Set([0, 1, 2, 3, 4, 5].map((i) => spId($("#q" + i).value)).filter(Boolean))];
+    if (!ids.includes(leadId)) leadId = null;
+    $("#q-lead").innerHTML = ids.length
+      ? [["", "わからない"], ...ids.map((id) => [id, spName(id)])].map(([id, l]) => `<button type="button" role="radio" aria-checked="${(leadId || "") === id}" data-lead="${esc(id)}"${(leadId || "") === id ? ' class="pri"' : ""}>${esc(l)}</button>`).join("")
+      : '<span class="muted">上に相手の6体を入れると、ここから選べます</span>';
+    $$("[data-lead]").forEach((b) => (b.onclick = () => { leadId = b.dataset.lead || null; renderLead(); }));
+  };
+  for (let i = 0; i < 6; i++) { $("#q" + i).addEventListener("change", renderLead); $("#q" + i).addEventListener("input", () => { if (spId($("#q" + i).value)) renderLead(); }); }
+  renderLead();
   $("#b-start").onclick = async () => {
     const idx = [0, 1, 2].map((i) => $("#p" + i).value).filter((x) => x !== "");
     if (new Set(idx).size !== idx.length || !idx.length) { toast("自分の選出が重複しているか空です", true); return; }
     const ids = [0, 1, 2, 3, 4, 5].map((i) => spId($("#q" + i).value)).filter(Boolean);
     if (!ids.length) { toast("相手のポケモンを入れてください", true); return; }
-    const lead = $("#q-lead").value.trim() ? spId($("#q-lead").value) : null;
-    if ($("#q-lead").value.trim() && !lead) { toast("相手の先発の名前が見つかりません", true); return; }
+    const lead = leadId && ids.includes(leadId) ? leadId : null;
     const pickSets = idx.map((i) => my[+i]);
     const st = await run("対戦を準備中", "battle_start", pickSets, ids, lead); if (!st) return;
     S.battle = { state: st, store: pend.store || null, analysis: null, started: new Date().toISOString() }; S.pending = null; save(); if (S.tab === "battle") battleView();
   };
-  bindShot("shot-start", (f) => readPreviewShot(f, (ids) => { ids.forEach((id, i) => { const el = $("#q" + i); if (el) el.value = id ? spName(id) : ""; }); }));
+  bindShot("shot-start", (f) => readPreviewShot(f, (ids) => { ids.forEach((id, i) => { const el = $("#q" + i); if (el) el.value = id ? spName(id) : ""; }); if ($("#q-lead")) renderLead(); }));
 }
 function mon(side) { const s = S.battle.state[side]; return s.active == null ? null : s.team[s.active]; }
 function battleView() {

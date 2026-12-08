@@ -133,7 +133,13 @@ const URL = process.argv[2] || "http://127.0.0.1:8765/";
   });
   await step("battle-start", async () => {
     await page.click(".rec [data-start]"); await page.waitForSelector("#b-start");
-    await page.fill("#q-lead", FX.opp[0]); await page.click("#b-start"); await idle(); await page.waitForSelector("#b-analyze"); await noErrToast();
+    await page.click(`[data-lead] >> text="${FX.opp[0]}"`);
+    if ((await page.getAttribute(`[data-lead] >> text="${FX.opp[0]}"`, "aria-checked")) !== "true") throw new Error("lead not selected");
+    await page.screenshot({ path: `${OUT}/04b-lead.png` });
+    await page.click("#b-start"); await idle(); await page.waitForSelector("#b-analyze"); await noErrToast();
+  });
+  await step("lead-is-used", async () => {
+    if (!(await page.textContent("#view")).includes(FX.opp[0])) throw new Error("opponent lead not active");
   });
   await step("battle-analyze", async () => {
     await page.click("#b-analyze"); await idle(180000); await page.waitForSelector("#an-out .rec"); await noErrToast();
