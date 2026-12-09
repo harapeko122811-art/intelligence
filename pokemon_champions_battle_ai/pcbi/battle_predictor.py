@@ -60,6 +60,7 @@ class Predictor:
     def __init__(self, gd: GameData, f: Optional[Field] = None):
         self.gd = gd
         self.f = f or Field()
+        self.fr = self.f.swapped()  # the same field seen from B's side (B attacking A)
         self._mons: dict = {}
         self._moves: dict = {}
 
@@ -79,8 +80,12 @@ class Predictor:
             self._mons[key] = m
         return self._mons[key]
 
-    def move_evals(self, a_set: PokemonSet, b_set: PokemonSet, a: BattleMon, b: BattleMon) -> list[MoveEval]:
-        key = (id(a), id(b), tuple(a_set.moves))
+    def move_evals(self, a_set: PokemonSet, b_set: PokemonSet, a: BattleMon, b: BattleMon,
+                   rev: bool = False) -> list[MoveEval]:
+        """Damage of each of a's moves on b. ``rev``: a is on B's side (use the field from B's side, so
+        screens and other side conditions apply to the side that has them)."""
+        key = (id(a), id(b), tuple(a_set.moves), rev)
+        f = self.fr if rev else self.f
         if key in self._moves:
             return self._moves[key]
         out = []
@@ -88,12 +93,12 @@ class Predictor:
             mv = self.gd.moves.get(mid)
             if not mv or mv.category == "Status":
                 continue
-            r = dc.calculate(self.gd, a, b, mv, self.f)
+            r = dc.calculate(self.gd, a, b, mv, f)
             if r.immune_reason:
                 continue
-            rc = dc.calculate(self.gd, a, b, mv, self.f, dc.MoveContext(is_crit=True))
+            rc = dc.calculate(self.gd, a, b, mv, f, dc.MoveContext(is_crit=True))
             pc = dc.crit_chance(mv, a)
-            acc = dc.hit_chance(mv, a, b, self.f)
+            acc = dc.hit_chance(mv, a, b, f)
             dist = dc._mixture(r, rc, pc, acc)
             mean = sum(v * p for v, p in dist.items())
             prio = mv.priority
@@ -125,7 +130,7 @@ class Predictor:
         a_cur = max(1, round(a.max_hp * a_hp))
         b_cur = max(1, round(b.max_hp * b_hp))
         ma = self.move_evals(a_set, b_set, a, b)
-        mb = self.move_evals(b_set, a_set, b, a)
+        mb = self.move_evals(b_set, a_set, b, a, rev=True)
         sa = dc.final_speed(a, self.f, self.f.attacker_side.tailwind)
         sb = dc.final_speed(b, self.f, self.f.defender_side.tailwind)
         notes = []

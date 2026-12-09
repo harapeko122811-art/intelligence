@@ -22,6 +22,8 @@ Method (all numeric; text is generated from the numbers afterwards)
 """
 from __future__ import annotations
 
+import copy
+import dataclasses
 import math
 import sqlite3
 from dataclasses import dataclass, field
@@ -41,6 +43,8 @@ BUCKET = 0.05
 PROTECT_MOVES = {"protect", "detect", "spikyshield", "kingsshield", "banefulbunker", "silktrap", "burningbulwark",
                  "obstruct"}
 WEATHER_HEAL = {"moonlight", "morningsun", "synthesis"}
+SCREEN_MOVES = {"reflect": "reflect", "lightscreen": "light_screen", "auroraveil": "aurora_veil"}
+SCREEN_JA = {"reflect": "リフレクター", "light_screen": "ひかりのかべ", "aurora_veil": "オーロラベール"}
 PIVOT_MOVES = {"uturn", "voltswitch", "flipturn", "partingshot", "teleport", "chillyreception", "shedtail"}
 STATUS_IMMUNE_ABIL = {
     "brn": {"waterveil", "waterbubble", "thermalexchange", "comatose", "purifyingsalt", "magicbounce", "goodasgold"},
@@ -130,11 +134,13 @@ def _frac_dist(dist: dict, max_hp: int) -> dict:
     return out
 
 
-def _move_dist(gd, pred: Predictor, a: BattleMon, b: BattleMon, mid: str) -> Optional[tuple[dict, dc.DamageResult]]:
+def _move_dist(gd, pred: Predictor, a: BattleMon, b: BattleMon, mid: str,
+               rev: bool = False) -> Optional[tuple[dict, dc.DamageResult]]:
+    """``rev``: the attacker is the opponent (field seen from its side)."""
     mv = gd.moves.get(mid)
     if not mv or mv.category == "Status":
         return None
-    f = pred.f
+    f = pred.fr if rev else pred.f
     r = dc.calculate(gd, a, b, mv, f)
     if r.immune_reason:
         return {0: 1.0}, r
@@ -192,6 +198,9 @@ class ActionAnalyzer:
         self._leafmemo: dict = {}
         self._chips: dict = {}
         self._keys: dict = {}  # id(set) -> (set, _key(set)); sets are not changed once built
+        self._preds: dict = {}  # my-side extras (frozenset of SideState flags) -> Predictor
+        self._enc: dict = {}    # id(encored copy) -> (copy, original set)
+        self._enc_made: dict = {}  # (id(original), move) -> encored copy
 
     # ---------------------------------------------------------------- sets
     def hypotheses(self, m: MonState) -> list[Hypothesis]:
@@ -243,13 +252,44 @@ class ActionAnalyzer:
             e = self._keys[id(s)] = (s, _key(s))
         return e[1]
 
+    def _P(self, fx) -> Predictor:
+        """Predictor whose field has the extra flags ``fx`` set on my side (screens I just set up)."""
+        if not fx:
+            return self.pred
+        if fx not in self._preds:
+            f = copy.deepcopy(self.pred.f)
+            for k in fx:
+                setattr(f.attacker_side, k, True)
+            self._preds[fx] = Predictor(self.gd, f)
+        return self._preds[fx]
+
+    def _encored(self, s, move: str):
+        """A copy of the opponent's set that can only use ``move`` (Encore)."""
+        k = (id(s), move)
+        c = self._enc_made.get(k)
+        if c is None:
+            c = dataclasses.replace(s, moves=[move])
+            self._enc_made[k] = c
+            self._enc[id(c)] = (c, s)
+        return c
+
+    def _unenc(self, side) -> tuple:
+        """Side tuple with Encore lifted (after the fight it applied to, or on a switch)."""
+        if not self._enc:
+            return side
+        out = []
+        for x in side:
+            e = self._enc.get(id(x[0]))
+            out.append((e[1],) + tuple(x[1:]) if e and e[0] is x[0] else x)
+        return tuple(out)
+
     def _pos(self, side) -> tuple:
         return tuple((self._sk(x[0]),) + tuple(x[1:]) for x in side)
 
     # ---------------------------------------------------------------- position value
-    def _value(self, my, op, a, b, a_cond, b_cond) -> float:
+    def _value(self, my, op, a, b, a_cond, b_cond, fx=None) -> float:
         """3v3 elimination estimate. my/op: tuples of (set, hp, status, mega_ok)."""
-        key = (self._pos(my), self._pos(op), a, b, a_cond, b_cond)
+        key = (self._pos(my), self._pos(op), a, b, a_cond, b_cond, fx)
         if key in self._memo:
             return self._memo[key]
         alive_a = [i for i, x in enumerate(my) if x[1] > 0]
@@ -259,41 +299,43 @@ class ActionAnalyzer:
         if not alive_a:
             return 0.0
         if a is None or my[a][1] <= 0:
-            v = max(self._value(my, op, i, b, make_cond(None, my[i][2]), b_cond) for i in alive_a)
+            v = max(self._value(my, op, i, b, make_cond(None, my[i][2]), b_cond, fx) for i in alive_a)
         elif b is None or op[b][1] <= 0:
-            v = min(self._value(my, op, a, j, a_cond, make_cond(None, op[j][2])) for j in alive_b)
+            v = min(self._value(my, op, a, j, a_cond, make_cond(None, op[j][2]), fx) for j in alive_b)
         else:
             sa, sb = my[a], op[b]
-            d = self.pred.duel(sa[0], sb[0], sa[1], sb[1], a_cond, b_cond, sa[3], sb[3])
+            d = self._P(fx).duel(sa[0], sb[0], sa[1], sb[1], a_cond, b_cond, sa[3], sb[3])
             my_w = my[:a] + ((sa[0], _bucket(max(d.a_hp_left, 0.05)), sa[2], sa[3]),) + my[a + 1:]
             op_w = op[:b] + ((sb[0], 0.0, sb[2], sb[3]),) + op[b + 1:]
-            va = self._value(my_w, op_w, a, None, a_cond, None)
+            va = self._value(my_w, self._unenc(op_w), a, None, a_cond, None)
             my_l = my[:a] + ((sa[0], 0.0, sa[2], sa[3]),) + my[a + 1:]
             op_l = op[:b] + ((sb[0], _bucket(max(d.b_hp_left, 0.05)), sb[2], sb[3]),) + op[b + 1:]
-            vb = self._value(my_l, op_l, None, b, None, b_cond)
+            vb = self._value(my_l, self._unenc(op_l), None, b, None, b_cond)
             v = d.p_win * va + (1 - d.p_win) * vb
         self._memo[key] = v
         return v
 
-    def _chip(self, att, dfn) -> float:
-        """Mean damage fraction of the attacker's strongest move (by mean) on the defender."""
-        k = (self._sk(att[0]), att[3], self._sk(dfn[0]), dfn[3], dfn[2])
+    def _chip(self, att, dfn, rev: bool = False, fx=None) -> float:
+        """Mean damage fraction of the attacker's strongest move (by mean) on the defender.
+        ``rev``: the attacker is the opponent."""
+        k = (self._sk(att[0]), att[3], self._sk(dfn[0]), dfn[3], dfn[2], rev, fx)
         if k not in self._chips:
-            A = self.pred.mon(att[0], att[3], make_cond(None, att[2]))
-            B = self.pred.mon(dfn[0], dfn[3], make_cond(None, dfn[2]))
-            evs = self.pred.move_evals(att[0], dfn[0], A, B)
+            P = self._P(fx)
+            A = P.mon(att[0], att[3], make_cond(None, att[2]))
+            B = P.mon(dfn[0], dfn[3], make_cond(None, dfn[2]))
+            evs = P.move_evals(att[0], dfn[0], A, B, rev=rev)
             self._chips[k] = max((e.mean for e in evs), default=0.0) / B.max_hp
         return self._chips[k]
 
-    def _leaf(self, my, op, a, b, a_cond, b_cond) -> float:
+    def _leaf(self, my, op, a, b, a_cond, b_cond, fx=None) -> float:
         """Position value after a turn, letting each side make one switch decision first
         (maximin: I choose stay/switch, the opponent answers). The incoming Pokémon takes the
         mean damage of the staying side's strongest move plus entry hazards; the elimination
         model (:meth:`_value`) then plays the rest out without further switches."""
         my, op = tuple(my), tuple(op)
         if a is None or b is None or my[a][1] <= 0 or op[b][1] <= 0:
-            return self._value(my, op, a, b, a_cond, b_cond)
-        key = (self._pos(my), self._pos(op), a, b, a_cond, b_cond)
+            return self._value(my, op, a, b, a_cond, b_cond, fx)
+        key = (self._pos(my), self._pos(op), a, b, a_cond, b_cond, fx)
         if key in self._leafmemo:
             return self._leafmemo[key]
         gd, st = self.gd, self.st
@@ -303,20 +345,20 @@ class ActionAnalyzer:
         for i in mine:
             worst = 2.0
             for j in theirs:
-                my2, op2 = list(my), list(op)
+                my2, op2 = list(my), list(op if j is None else self._unenc(op))  # switching out ends Encore
                 a2, ac2, b2, bc2 = a, a_cond, b, b_cond
                 if i is not None:
                     a2, ac2 = i, make_cond(None, my[i][2])
                     m = self.pred.mon(my[i][0], my[i][3], ac2)
-                    dmg = _hazard_frac(gd, m, st.me.side) + (self._chip(op[b], my[i]) if j is None else 0.0)
+                    dmg = _hazard_frac(gd, m, st.me.side) + (self._chip(op[b], my[i], True, fx) if j is None else 0.0)
                     my2[i] = (my[i][0], _bucket(my[i][1] - dmg), my[i][2], my[i][3])
                 if j is not None:
                     b2, bc2 = j, make_cond(None, op[j][2])
                     m = self.pred.mon(op[j][0], op[j][3], bc2)
-                    dmg = _hazard_frac(gd, m, st.opp.side) + (self._chip(my[a], op[j]) if i is None else 0.0)
+                    dmg = _hazard_frac(gd, m, st.opp.side) + (self._chip(my[a], op2[j], False, fx) if i is None else 0.0)
                     op2[j] = (op[j][0], _bucket(op[j][1] - dmg), op[j][2], op[j][3])
                 v = self._value(tuple(my2), tuple(op2), a2 if my2[a2][1] > 0 else None,
-                                b2 if op2[b2][1] > 0 else None, ac2, bc2)
+                                b2 if op2[b2][1] > 0 else None, ac2, bc2, fx)
                 worst = min(worst, v)
             best = max(best, worst)
         self._leafmemo[key] = best
@@ -350,6 +392,9 @@ class ActionAnalyzer:
             f"相手の行動は『相手にとっての評価値』のソフトマックス（β={OPP_BETA}）で想定、最悪ケースも併記",
             "相手の変化技・積み技、どく/もうどく・天候の継続ダメージ、交代読みの二重読みは数値モデル外",
         ]
+        if any(self._kind(gd.moves[m]) in ("screen", "encore") for m in my_set.moves if m in gd.moves):
+            assumptions.append("壁・アンコールの効果は今の1対1が終わるまで続くとみなす（実際は壁5ターン・ひかりのねんどで8ターン、"
+                               "アンコール3ターン。相手が交代すればアンコールは解ける）")
         if any(assumed for _, assumed in roster):
             assumptions.append("相手の未判明の控えは、こちらの残りメンバーに強い個体を選出していると仮定")
 
@@ -392,6 +437,12 @@ class ActionAnalyzer:
             if kind == "protect" and st.log and (st.log[-1].my_action or "") == f"move:{mid}":
                 unranked.append(Option("unmodelled", f"move:{mid}", label,
                                        reasons=["連続使用は失敗しやすい（成功率1/3）"]))
+                continue
+            if kind == "screen" and getattr(st.me.side, SCREEN_MOVES[mid]):
+                unranked.append(Option("unmodelled", f"move:{mid}", label, reasons=["既に張られているため失敗する"]))
+                continue
+            if kind == "screen" and mid == "auroraveil" and st.weather != "Snow":
+                unranked.append(Option("unmodelled", f"move:{mid}", label, reasons=["天気が「ゆき」でないと失敗する"]))
                 continue
             if kind == "unmodelled":
                 unranked.append(Option("unmodelled", f"move:{mid}", label, reasons=self._unmodelled_note(mv)))
@@ -451,6 +502,10 @@ class ActionAnalyzer:
             return "attack"
         if mv.id in PROTECT_MOVES:
             return "protect"
+        if mv.id in SCREEN_MOVES:
+            return "screen"
+        if mv.id == "encore":
+            return "encore"
         if mv.heal or mv.id in WEATHER_HEAL:
             return "recover"
         if mv.target == "self" and mv.boosts:
@@ -516,13 +571,13 @@ class ActionAnalyzer:
         b_move = arg_b if kind_b == "move" else None
 
         # each side's effect distribution
-        def attack_dist(att, dfn, mid, dfn_hp):
+        def attack_dist(att, dfn, mid, dfn_hp, rev=False, P=None):
             if mid is None:
                 return None
             mv = gd.moves[mid]
             if mv.category == "Status":
                 return None
-            r = _move_dist(gd, pred, att, dfn, mid)
+            r = _move_dist(gd, P or pred, att, dfn, mid, rev)
             if r is None:
                 return None
             dist, res = r
@@ -548,26 +603,46 @@ class ActionAnalyzer:
 
         a_hp0, b_hp0 = my[new_a][1], op[new_b][1]
         da = attack_dist(A, B, a_move, b_hp0) if o.kind == "attack" else None
-        db = attack_dist(B, A, b_move, a_hp0) if (b_move and not (o.kind == "protect")) else None
+        db = attack_dist(B, A, b_move, a_hp0, True) if (b_move and not (o.kind == "protect")) else None
         if b_move and gd.moves[b_move].category != "Status" and o.kind == "protect" and not gd.moves[b_move].flag("protect"):
-            db = attack_dist(B, A, b_move, a_hp0)  # moves that bypass Protect
+            db = attack_dist(B, A, b_move, a_hp0, True)  # moves that bypass Protect
         par_a = 7 / 8 if A.status == "par" else 1.0
         par_b = 7 / 8 if B.status == "par" else 1.0
+
+        # screens: set before the opponent's hit only when I move first
+        scr = frozenset([SCREEN_MOVES[a_move]]) if o.kind == "screen" else None
+        db_scr = (attack_dist(B, A, b_move, a_hp0, True, self._P(scr)) if scr and b_move else None)
+        # Encore: locks the target into the move it used last. Moving first, that is its previous move,
+        # and it is made to use it this very turn; moving second, it is the move it just used.
+        # Fails on a target that has just switched in, and against Aroma Veil / Mental Herb.
+        op_last = st.opp.active_mon().last_move if st.opp.active_mon() else None
+        enc_blocked = B.has_ability("aromaveil") or (B.has_item("mentalherb") and not B.item_consumed)
 
         total = 0.0
         for first, pf in ((True, a_first), (False, 1 - a_first)):
             if pf <= 0:
                 continue
+            dbx, enc = db, None
+            if scr and first:
+                dbx = db_scr
+            if o.kind == "encore" and not enc_blocked and kind_b != "switch":
+                if first:
+                    enc = op_last if (new_b == b_i and op_last in gd.moves) else None
+                    if enc:
+                        dbx = attack_dist(B, A, enc, a_hp0, True)
+                else:
+                    enc = b_move
             for (fa, qa) in (da.items() if da else [(0.0, 1.0)]):
-                for (fb, qb) in (db.items() if db else [(0.0, 1.0)]):
+                for (fb, qb) in (dbx.items() if dbx else [(0.0, 1.0)]):
                     p = pf * qa * qb
                     if p < 1e-6:
                         continue
                     total += p * self._resolve(o, first, fa, fb, par_a, par_b, my, op, new_a, new_b, new_acond,
-                                               new_bcond, A, B)
+                                               new_bcond, A, B, scr, enc)
         return total
 
-    def _resolve(self, o, a_first, fa, fb, par_a, par_b, my, op, ia, ib, acond, bcond, A, B) -> float:
+    def _resolve(self, o, a_first, fa, fb, par_a, par_b, my, op, ia, ib, acond, bcond, A, B,
+                 scr=None, enc=None) -> float:
         gd, st = self.gd, self.st
         a_hp, b_hp = my[ia][1], op[ib][1]
         acts_a = o.kind not in ("switch",)
@@ -581,11 +656,13 @@ class ActionAnalyzer:
                 ac, bc = acond, bcond
                 b_status = op[ib][2]
                 status_used = False
+                acted = False
                 order = ("a", "b") if a_first else ("b", "a")
                 for side in order:
                     if side == "a":
                         if not a_moves or ah <= 0:
                             continue
+                        acted = True
                         if o.kind == "attack":
                             bh = max(0.0, bh - fa)
                         elif o.kind == "setup":
@@ -602,6 +679,9 @@ class ActionAnalyzer:
                 op2 = list(op)
                 my2[ia] = (my2[ia][0], _bucket(ah), my2[ia][2], my2[ia][3])
                 op2[ib] = (op2[ib][0], _bucket(bh), op2[ib][2], op2[ib][3])
+                fx = scr if (scr and acted) else None
+                if enc and acted and bh > 0:
+                    op2[ib] = (self._encored(op2[ib][0], enc),) + tuple(op2[ib][1:])
                 if status_used:
                     mid = o.key.split(":")[1]
                     mv = gd.moves[mid]
@@ -616,7 +696,7 @@ class ActionAnalyzer:
                     v = p_hit * v_hit + (1 - p_hit) * v_miss if bh > 0 else v_miss
                 else:
                     v = self._leaf(tuple(my2), tuple(op2), ia if ah > 0 else None, ib if bh > 0 else None,
-                                    ac if ah > 0 else None, bc if bh > 0 else None)
+                                    ac if ah > 0 else None, bc if bh > 0 else None, fx)
                 value += pa_ * pb_ * v
         return value
 
@@ -693,11 +773,11 @@ class ActionAnalyzer:
                 mv = gd.moves.get(mid)
                 if not mv or mv.category == "Status":
                     continue
-                r = dc.calculate(gd, B, my_cur, mv, pred.f)
+                r = dc.calculate(gd, B, my_cur, mv, pred.fr)
                 if r.immune_reason:
                     continue
-                rc = dc.calculate(gd, B, my_cur, mv, pred.f, dc.MoveContext(is_crit=True))
-                dist = dc._mixture(r, rc, dc.crit_chance(mv, B), dc.hit_chance(mv, B, my_cur, pred.f))
+                rc = dc.calculate(gd, B, my_cur, mv, pred.fr, dc.MoveContext(is_crit=True))
+                dist = dc._mixture(r, rc, dc.crit_chance(mv, B), dc.hit_chance(mv, B, my_cur, pred.fr))
                 k = sum(p for v, p in dist.items() if v >= my_cur.cur_hp)
                 d = seen.setdefault(mid, {"w": 0.0, "lo": 1e9, "hi": 0.0, "ko": 0.0, "r": r,
                                           "revealed": mid in op_m.moves})
@@ -754,6 +834,17 @@ class ActionAnalyzer:
             o.reasons.append("状態異常を入れた後の対面を再評価")
         elif o.kind == "protect":
             o.reasons.append("相手の技を1回防ぎ、技構成を確認できる")
+        elif o.kind == "screen":
+            k = SCREEN_MOVES[o.key.split(":")[1]]
+            o.reasons.append(f"{SCREEN_JA[k]}を張った後の対面を再評価（受けるダメージ軽減。先に動けばこのターンの攻撃から軽減）")
+        elif o.kind == "encore":
+            last = self.st.opp.active_mon().last_move if self.st.opp.active_mon() else None
+            if last and last in gd.moves:
+                o.reasons.append(f"先に動けば相手を直前の技「{gd.moves[last].name}」に固定（このターンから）")
+            else:
+                o.reasons.append("相手の直前の技が未記録のため、先に動くと失敗する扱い")
+            o.reasons.append("後から動けば、相手がこのターンに使った技に固定")
+            o.risks.append("相手が交代するとアンコールは解ける")
         if speed["p_faster"] >= 0.99:
             o.reasons.append(f"素早さ {speed['mine']} で先手を取れる（推定）")
         elif o.kind == "attack" and gd.moves[o.key.split(":")[1]].priority > 0:

@@ -130,3 +130,88 @@ def test_report_to_dict_roundtrip(gd, conn, state):
     import json
     json.dumps(d)
     assert d["recommended"] == rep.recommended.key and len(d["options"]) == len(rep.options)
+
+
+def _opp_max(gd, conn, st):
+    rep = analyze(gd, conn, st)
+    return {m.move_id: m.max_pct for m in rep.opp_attacks}
+
+
+def test_screens_count_on_the_side_that_set_them(gd, conn, state):
+    # A screen on the opponent's side must not soften the opponent's own attacks on me,
+    # and a screen on my side must soften them.
+    base = _opp_max(gd, conn, state)
+    state.opp.side.reflect = state.opp.side.light_screen = True
+    assert _opp_max(gd, conn, state) == base
+    state.opp.side.reflect = state.opp.side.light_screen = False
+    state.weather = "Snow"
+    snow = _opp_max(gd, conn, state)
+    state.me.side.aurora_veil = True
+    veil = _opp_max(gd, conn, state)
+    assert all(veil[k] < snow[k] for k in snow if snow[k] > 0)
+
+
+def _ninetales_state(gd, mkset, opp_lead="garchomp"):
+    from pcbi.models import PokemonSet
+    # the user's Alolan Ninetales (read from a real summary screen): H2 C32 S32, bold, Light Clay
+    nt = PokemonSet("ninetalesalola", "snowwarning", "lightclay", "bold",
+                    {"hp": 2, "spa": 32, "spe": 32}, ["freezedry", "encore", "blizzard", "auroraveil"])
+    mine = [nt, mkset("kingambit"), mkset("primarina")]
+    st = BattleState.start(gd, mine, OPP, 0, opp_lead, "M-D")
+    st.weather = "Snow"
+    return st
+
+
+def test_screens_and_encore_are_ranked(gd, conn, mkset):
+    st = _ninetales_state(gd, mkset)
+    st.opp.active_mon().last_move = "swordsdance"
+    rep = analyze(gd, conn, st)
+    kinds = {o.key: o.kind for o in rep.options}
+    assert kinds["move:auroraveil"] == "screen" and kinds["move:encore"] == "encore"
+    assert not any(o.key in ("move:auroraveil", "move:encore") for o in rep.unranked)
+    assert any("壁・アンコール" in a for a in rep.assumptions)
+
+
+def test_aurora_veil_needs_snow_and_fails_when_up(gd, conn, mkset):
+    st = _ninetales_state(gd, mkset)
+    st.weather = None
+    rep = analyze(gd, conn, st)
+    u = {o.key: o.reasons for o in rep.unranked}
+    assert "ゆき" in u["move:auroraveil"][0]
+    st.weather = "Snow"
+    st.me.side.aurora_veil = True
+    u = {o.key: o.reasons for o in analyze(gd, conn, st).unranked}
+    assert "既に張られて" in u["move:auroraveil"][0]
+
+
+def test_aurora_veil_helps(gd, conn, mkset):
+    # Setting the veil must not score below doing nothing at all with the same turn (it only reduces damage);
+    # compare against the position value if the veil were already up: that bounds it from above.
+    st = _ninetales_state(gd, mkset)
+    rep = analyze(gd, conn, st)
+    veil = next(o for o in rep.options if o.key == "move:auroraveil")
+    st.me.side.aurora_veil = True
+    up = analyze(gd, conn, st)
+    assert 0 < veil.score <= up.current_value + 1e-9
+
+
+def test_encore_is_worth_more_after_a_setup_move(gd, conn, mkset):
+    # Gholdengo is slower than this Ninetales, so Encore lands first and locks the previous move.
+    # (Against the usual Mega Garchomp it lands second, and the previous move does not matter.)
+    # Gholdengo is the opponent's last Pokémon here: with a backline it would simply switch out of Encore.
+    def encore_score(last):
+        st = _ninetales_state(gd, mkset, "gholdengo")
+        for m in st.opp.team:
+            if m.species in ("garchomp", "cinderace"):
+                m.revealed, m.hp_pct = True, 0.0
+        for m in st.me.team[1:]:
+            m.hp_pct = 0.0  # last Pokémon each: Gholdengo wins this 1v1 unless it is locked into a status move
+        st.opp.active_mon().last_move = last
+        return next(o for o in analyze(gd, conn, st).options if o.key == "move:encore").score
+    assert encore_score("nastyplot") > encore_score("makeitrain")
+
+
+def test_encore_without_a_known_last_move_says_so(gd, conn, mkset):
+    st = _ninetales_state(gd, mkset)
+    o = next(o for o in analyze(gd, conn, st).options if o.key == "move:encore")
+    assert any("未記録" in r for r in o.reasons)
